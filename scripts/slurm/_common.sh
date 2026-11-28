@@ -62,6 +62,16 @@ mkdir -p "${HF_HOME}" "${XDG_CACHE_HOME}" "${MPLCONFIGDIR}"
 # verified writable on starforge (job 4482810). Needed by any job that starts
 # vLLM; harmless for CPU-only jobs.
 export TRITON_CACHE_DIR="${REPO_DIR}/.cache/triton"
+# Opt-in: compile caches (Triton; vLLM's under XDG_CACHE_HOME/vllm) on the node's own /tmp, fresh per job.
+# The A3 evaluation jobs 5409143-5409146 (kuat2, 2026-11-28) hung in vLLM's warm-up while reading the compiled
+# graphs from /shared, with processes blocked on I/O; the cache is disposable, so a node-local one costs only
+# a recompile. HF_HOME stays on /shared.
+if [[ "${MRE_NODE_LOCAL_COMPILE_CACHE:-0}" == "1" ]]; then
+    _mre_local="/tmp/mre_cache_${USER:-user}_${SLURM_JOB_ID:-local}"
+    export TRITON_CACHE_DIR="${_mre_local}/triton" XDG_CACHE_HOME="${_mre_local}/xdg"
+    mkdir -p "${XDG_CACHE_HOME}"
+    echo "compile caches: ${_mre_local} (node-local, MRE_NODE_LOCAL_COMPILE_CACHE=1)"
+fi
 mkdir -p "${TRITON_CACHE_DIR}"
 
 # The HumanEval corpus is pre-staged by scripts/fetch_data.py, so no Hub access

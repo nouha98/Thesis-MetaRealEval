@@ -79,11 +79,14 @@ def analyse(grading: dict, cohort: set, pop: dict) -> dict:
             rows.append({"task": lab, "score": score, "n_scored": len(sols), "n_solutions_rq3": entry.get("n_solutions"),
                          "label_primary": int(any(p and not h for *_, p, h in sols)),
                          "label_secondary": int(any(not (p and h) for *_, p, h in sols)),
+                         # reference line, not pre-registered: RQ3's own label (fails P) on the same tasks
+                         "label_p_only": int(any(not p for *_, p, h in sols)),
                          "p_pass_h_fail": [f"{r}/{m}/{i}" for r, m, i, p, h in sols if p and not h]})
         res[name] = {"tasks": rows, "skipped": skipped,
                      "count_mismatch": [r["task"] for r in rows if r["n_scored"] != r["n_solutions_rq3"]],
                      "primary": metrics([r["score"] for r in rows], [r["label_primary"] for r in rows], tau),
-                     "secondary": metrics([r["score"] for r in rows], [r["label_secondary"] for r in rows], tau)}
+                     "secondary": metrics([r["score"] for r in rows], [r["label_secondary"] for r in rows], tau),
+                     "reference_p_only": metrics([r["score"] for r in rows], [r["label_p_only"] for r in rows], tau)}
     return res
 
 
@@ -94,7 +97,7 @@ def report_md(res: dict, grading_path: Path) -> str:
          "| selection | label | n | positives | AUC | sensitivity | specificity | J |", "|---|---|---|---|---|---|---|---|"]
     f = lambda x: "-" if x is None else f"{x:.3f}"  # noqa: E731
     for sel in ("primary_selection", "first_completion_sensitivity"):
-        for lab in ("primary", "secondary"):
+        for lab in ("primary", "secondary", "reference_p_only"):
             m = res[sel][lab]
             L.append(f"| {sel} | {lab} | {m['n']} | {m['n_positive']} | {f(m['auc'])} | {f(m.get('sensitivity'))} | "
                      f"{f(m.get('specificity'))} | {f(m.get('youden_j'))} |")

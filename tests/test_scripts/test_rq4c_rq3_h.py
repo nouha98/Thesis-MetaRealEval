@@ -84,5 +84,6 @@ def test_rq3_labels_and_metrics():
     assert lab == {"T1": (1, 1), "T2": (0, 1)}
     assert s["primary"]["auc"] == 1.0 and s["primary"]["sensitivity"] == 1.0 and s["primary"]["specificity"] == 1.0
     assert s["secondary"]["auc"] is None and s["secondary"]["n_positive"] == 2           # one class only
+    assert s["reference_p_only"]["n_positive"] == 1                                     # T2's (original, b) fails P
     first = res["first_completion_sensitivity"]
     assert {r["task"]: r["label_primary"] for r in first["tasks"]} == {"T1": 0, "T2": 0}  # index 0 of a fails P

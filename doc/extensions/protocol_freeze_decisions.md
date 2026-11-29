@@ -956,3 +956,44 @@ Whether the 62 are true faults or invalid inputs (an input outside the documente
 - No defect was found, so A3 v2 is unchanged after the smoke test.
 
 **A3 target list frozen (order step 4).** `config/extensions_protocol/a3_targets_v1.json` was computed by `build_a3.py freeze-targets` on the verified H v1 bundle and `results_tier2_ext/witness/full`. It holds **77 targets on 37 of the 55 cohort tasks**; the other 18 tasks have no surviving primary-confirmed discovery group with runnable code. It is committed before either evaluation run starts.
+
+### 10.10 RQ4c main and RQ3 with H: results (freia, 2026-11-28)
+
+**RQ4c main: held-out detection of H vs P on the 55-task cohort** (`eval_heldout.py --audit`; task-cluster bootstrap, B = 2,000, seed 20261127). The unit is a held-out primary-confirmed fault group. "H-only" means that H detects the group and P does not. The rate is the mean over tasks of the share of a task's groups.
+
+| population | H | tasks | groups | P detects | H detects | H-only | P-only | H-only mean task rate [95% CI] |
+|---|---|---|---|---|---|---|---|---|
+| primary | v1 | 51 | 201 | 135 | 99 | 15 | 51 | 0.074 [0.032, 0.119] |
+| primary | v1.1 | 51 | 201 | 135 | 91 | 10 | 54 | 0.046 [0.016, 0.086] |
+| primary/generated | v1 | 51 | 188 | 126 | 99 | 15 | 42 | 0.075 [0.033, 0.121] |
+| primary/generated | v1.1 | 51 | 188 | 126 | 91 | 10 | 45 | 0.048 [0.017, 0.089] |
+| primary/p_scenario | v1, v1.1 | 6 | 13 | 9 | 0 | 0 | 9 | 0 |
+| stage0_nonequiv | v1 | 52 | 235 | 153 | 99 | 15 | 69 | 0.069 [0.029, 0.113] |
+| stage0_nonequiv | v1.1 | 52 | 235 | 153 | 91 | 10 | 72 | 0.044 [0.014, 0.081] |
+
+- P detects more groups than H in every population. H adds a small number of groups that P misses: 15 with v1 and 10 with v1.1. Both intervals stay above 0.
+- H detects none of the 13 groups that come from P's own scenarios.
+- The stage0_nonequiv population gives the same H-only counts as the primary one, so the H-only gain does not depend on that choice.
+- The v1.1 correction (section 10.8) removes 5 of the 15 H-only groups. The H v1 result is the primary one. v1.1 is the sensitivity analysis.
+
+**RQ3 with H: task level, descriptive** (`analyze_rq3_h.py`; 32 tasks = held-out split of 188 ∩ cohort of 55; τ_div = 0.1667, rule `score ≥ τ`).
+
+| selection | label | H | positives / 32 | AUC | sensitivity | specificity | J |
+|---|---|---|---|---|---|---|---|
+| primary | primary (P-pass, H-fail) | v1 | 4 | 0.304 | 0.500 | 0.321 | −0.179 |
+| primary | primary (P-pass, H-fail) | v1.1 | 2 | 0.233 | 0.500 | 0.333 | −0.167 |
+| primary | secondary (fails P∧H) | v1 | 30 | 0.667 | 0.667 | 0.500 | 0.167 |
+| primary | secondary (fails P∧H) | v1.1 | 29 | 0.747 | 0.690 | 0.667 | 0.356 |
+| primary | reference: fails P (not pre-registered) | – | 28 | 0.795 | 0.714 | 0.750 | 0.464 |
+| first completion | primary | v1 | 4 | 0.304 | 0.500 | 0.321 | −0.179 |
+| first completion | primary | v1.1 | 2 | 0.233 | 0.500 | 0.333 | −0.167 |
+| first completion | secondary | v1 | 31 | 0.710 | 0.677 | 1.000 | 0.677 |
+| first completion | secondary | v1.1 | 30 | 0.800 | 0.700 | 1.000 | 0.700 |
+| first completion | reference: fails P | – | 29 | 0.839 | 0.724 | 1.000 | 0.724 |
+
+- The primary label has only 4 positives with v1 (RCE_csn_snippet_120, RCE_csn_snippet_147, RCE_post_snippet_223, RCE_post_snippet_68) and 2 with v1.1 (the two post tasks). With so few positives, the AUC and the threshold metrics cannot be interpreted. The validity reviews found no true fault among the P-pass/H-fail programs, so this label measures operational disagreement only (D7).
+- The secondary label is close to saturated: 29 to 31 of the 32 tasks are positive.
+- The reference row uses RQ3's own label (≥ 1 scored solution fails P) on the same 32 tasks. It does not use H, so it is the same for v1 and v1.1. Its AUC is 0.795 (0.839 on first completions). Adding H to the label does not raise the AUC on these tasks; the secondary label's AUC is lower than the reference's with both H versions. The reference row was added after the analysis was pre-registered and is labelled as such.
+- No task was skipped, and the number of scored solutions matched RQ3's on every task.
+
+**Serving change for the A3 vLLM runs (2026-11-28/29).** The four qwen A3 jobs (5409143 to 5409146, kuat2) hung in vLLM's warm-up while reading compiled graphs from the shared cephfs cache. The re-runs set `MRE_NODE_LOCAL_COMPILE_CACHE=1` (`_common.sh`, commit 94cedf3): the Triton and vLLM compile caches are on the node's `/tmp`, fresh for each job. The model weights, the prompts, the sampling settings and the image are unchanged. Only the start-up of the server is affected. Test job 5414591 (qwen36 v1) used the local cache, the server was ready after about 545 s, and all 55 tasks finished. The time limit of the re-runs was lowered from 10 h to 3 h so the scheduler could fit them into gaps between other jobs. This changes only when the jobs start.

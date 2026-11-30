@@ -29,7 +29,9 @@ MRE_CONTAINER_SCRIPTS_PATH="/opt/mre_scripts"
 mre_apptainer_args() {
     local image="$1" model_dir="$2" repo_dir="$3" rw_dir="${4:-}"
     local cache_dir="${repo_dir}/.cache"
+    # node-local home with MRE_NODE_LOCAL_COMPILE_CACHE=1 (_common.sh sets MRE_LOCAL_CACHE_DIR); else shared
     local ct_home="${cache_dir}/container_home"
+    [[ -n "${MRE_LOCAL_CACHE_DIR:-}" ]] && ct_home="${MRE_LOCAL_CACHE_DIR}/home"
     APPTAINER_ARGS=(
         exec --nv
         --home "${ct_home}:${ct_home}"

@@ -68,7 +68,10 @@ export TRITON_CACHE_DIR="${REPO_DIR}/.cache/triton"
 # a recompile. HF_HOME stays on /shared.
 if [[ "${MRE_NODE_LOCAL_COMPILE_CACHE:-0}" == "1" ]]; then
     _mre_local="/tmp/mre_cache_${USER:-user}_${SLURM_JOB_ID:-local}"
-    export TRITON_CACHE_DIR="${_mre_local}/triton" XDG_CACHE_HOME="${_mre_local}/xdg"
+    # MRE_LOCAL_CACHE_DIR also moves the vLLM container's home off /shared (_vllm_container.sh): JIT caches
+    # that ignore XDG_CACHE_HOME write under $HOME (qwen36 still hung in CUDA graph capture with only the two
+    # variables above moved: jobs 5415677, 5416194).
+    export TRITON_CACHE_DIR="${_mre_local}/triton" XDG_CACHE_HOME="${_mre_local}/xdg" MRE_LOCAL_CACHE_DIR="${_mre_local}"
     mkdir -p "${XDG_CACHE_HOME}"
     echo "compile caches: ${_mre_local} (node-local, MRE_NODE_LOCAL_COMPILE_CACHE=1)"
 fi

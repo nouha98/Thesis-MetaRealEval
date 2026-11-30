@@ -67,7 +67,7 @@ source "${REPO_DIR}/scripts/slurm/_vllm_container.sh"
 
 OUT_DIR="$("${PY}" -c "import sys; from meta_real_eval.core.config import Config; print(Config.from_yaml(sys.argv[1]).project.output_dir.resolve())" "${CONFIG}")"
 JOB_DIR="${OUT_DIR}/jobs/${SLURM_JOB_ID:-local}"
-mkdir -p "${JOB_DIR}" "${REPO_DIR}/.cache/container_home"
+mkdir -p "${JOB_DIR}" "${REPO_DIR}/.cache/container_home" ${MRE_LOCAL_CACHE_DIR:+"${MRE_LOCAL_CACHE_DIR}/home"}
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "config: ${CONFIG}  model: ${MODEL}  out: ${OUT_DIR}  job dir: ${JOB_DIR}"
 

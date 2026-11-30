@@ -352,6 +352,15 @@ def test_apptainer_args_use_nv_bind_model_readonly_and_pass_cache_env():
 
 
 @requires_bash
+def test_apptainer_home_is_node_local_only_with_the_opt_in():
+    local = _bash_lines('MRE_LOCAL_CACHE_DIR=/tmp/mre_cache_u_1\n'
+                        'mre_apptainer_args img /m /r\nprintf "%s\\n" "${APPTAINER_ARGS[@]}"')
+    assert local[local.index("--home") + 1] == "/tmp/mre_cache_u_1/home:/tmp/mre_cache_u_1/home"
+    shared = _bash_lines('mre_apptainer_args img /m /r\nprintf "%s\\n" "${APPTAINER_ARGS[@]}"')
+    assert shared[shared.index("--home") + 1] == "/r/.cache/container_home:/r/.cache/container_home"
+
+
+@requires_bash
 def test_apptainer_extra_flags_are_recorded_before_the_image_and_default_to_none():
     lines = _bash_lines('MRE_APPTAINER_EXTRA="--cleanenv --no-mount tmp"\n'
                         'mre_apptainer_args img /m /r\nprintf "%s\\n" "${APPTAINER_ARGS[@]}"')

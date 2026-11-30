@@ -119,6 +119,16 @@ apptainer "${APPTAINER_ARGS[@]}" python3 "${MRE_CONTAINER_SCRIPTS_PATH}/vllm_fea
     > "${JOB_DIR}/feasibility_container.stdout" 2> "${JOB_DIR}/feasibility_container.stderr" \
     || fail_gate container_preflight "see ${JOB_DIR}/feasibility_container.json"
 
+# --- optional: never serve on a known-bad GPU (MRE_EXCLUDE_GPU_UUIDS, comma-separated) ---------
+# Request more GPUs than --tp (e.g. --gpus 2 --tp 1); the server sees only the first TP allocated GPUs that are
+# not excluded. Set after the preflights, which check the allocated count.
+if [[ -n "${MRE_EXCLUDE_GPU_UUIDS:-}" ]]; then
+    PICK="$(nvidia-smi --query-gpu=uuid --format=csv,noheader | mre_pick_gpus "${MRE_EXCLUDE_GPU_UUIDS}" "${TP}")" \
+        || fail_gate gpu_exclude "fewer than ${TP} allocated GPU(s) outside MRE_EXCLUDE_GPU_UUIDS"
+    export CUDA_VISIBLE_DEVICES="${PICK}"
+    echo "GPUs used: ${PICK} (excluded: ${MRE_EXCLUDE_GPU_UUIDS})" | tee "${JOB_DIR}/gpus_used.txt"
+fi
+
 # --- weights into the page cache, before the server's clock starts ---------------
 mre_startup_sampler "${JOB_DIR}/startup_samples.log" &
 SAMPLER_PID=$!

@@ -361,6 +361,14 @@ def test_apptainer_home_is_node_local_only_with_the_opt_in():
 
 
 @requires_bash
+def test_pick_gpus_skips_excluded_uuids_and_fails_when_too_few_are_left():
+    pick = 'printf "GPU-bad\\nGPU-ok1\\nGPU-ok2\\n" | mre_pick_gpus "GPU-x, GPU-bad" {n} && echo rc0 || echo rc1'
+    assert _bash_lines(pick.format(n=1)) == ["GPU-ok1", "rc0"]
+    assert _bash_lines(pick.format(n=2)) == ["GPU-ok1,GPU-ok2", "rc0"]
+    assert _bash_lines(pick.format(n=3)) == ["rc1"]
+
+
+@requires_bash
 def test_apptainer_extra_flags_are_recorded_before_the_image_and_default_to_none():
     lines = _bash_lines('MRE_APPTAINER_EXTRA="--cleanenv --no-mount tmp"\n'
                         'mre_apptainer_args img /m /r\nprintf "%s\\n" "${APPTAINER_ARGS[@]}"')

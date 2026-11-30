@@ -243,6 +243,12 @@ def merge(args, cfg) -> dict:
     tasks, _ = ec.load_tasks(cfg, args.ungated)
     ready = selected(args, cfg)
     runs = sorted(p for p in (args.out / "runs").iterdir() if p.is_dir())
+    if args.targets:                              # evaluation: every configured model, every task, nothing else
+        want = sorted(cfg.model_ids())
+        missing = [f"{m}/{lab}" for m in want for lab in ready if not (args.out / "runs" / m / lab / "a3.json").is_file()]
+        if [r.name for r in runs] != want or missing:
+            raise SystemExit(f"ERROR: merge needs complete runs of {want}; found {[r.name for r in runs]}, "
+                             f"missing {len(missing)} task record(s): {missing[:5]}")
     summary = {}
     for lab, a2 in ready.items():
         task = tasks[lab]

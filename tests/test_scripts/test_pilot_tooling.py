@@ -362,9 +362,12 @@ def test_apptainer_home_is_node_local_only_with_the_opt_in():
 
 @requires_bash
 def test_pick_gpus_skips_excluded_uuids_and_fails_when_too_few_are_left():
-    pick = 'printf "GPU-bad\\nGPU-ok1\\nGPU-ok2\\n" | mre_pick_gpus "GPU-x, GPU-bad" {n} && echo rc0 || echo rc1'
-    assert _bash_lines(pick.format(n=1)) == ["GPU-ok1", "rc0"]
-    assert _bash_lines(pick.format(n=2)) == ["GPU-ok1,GPU-ok2", "rc0"]
+    # nvidia-smi's "index, uuid" lines in, device INDICES out (a CUDA_VISIBLE_DEVICES value vLLM can parse)
+    # with the UUIDs behind "|" for the record.
+    pick = ('printf "0, GPU-bad\\n1, GPU-ok1\\n2, GPU-ok2\\n" '
+            '| mre_pick_gpus "GPU-x, GPU-bad" {n} && echo rc0 || echo rc1')
+    assert _bash_lines(pick.format(n=1)) == ["1|GPU-ok1", "rc0"]
+    assert _bash_lines(pick.format(n=2)) == ["1,2|GPU-ok1,GPU-ok2", "rc0"]
     assert _bash_lines(pick.format(n=3)) == ["rc1"]
 
 

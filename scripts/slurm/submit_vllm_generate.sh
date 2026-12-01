@@ -123,10 +123,20 @@ apptainer "${APPTAINER_ARGS[@]}" python3 "${MRE_CONTAINER_SCRIPTS_PATH}/vllm_fea
 # Request more GPUs than --tp (e.g. --gpus 2 --tp 1); the server sees only the first TP allocated GPUs that are
 # not excluded. Set after the preflights, which check the allocated count.
 if [[ -n "${MRE_EXCLUDE_GPU_UUIDS:-}" ]]; then
-    PICK="$(nvidia-smi --query-gpu=uuid --format=csv,noheader | mre_pick_gpus "${MRE_EXCLUDE_GPU_UUIDS}" "${TP}")" \
+    PICK="$(nvidia-smi --query-gpu=index,uuid --format=csv,noheader | mre_pick_gpus "${MRE_EXCLUDE_GPU_UUIDS}" "${TP}")" \
         || fail_gate gpu_exclude "fewer than ${TP} allocated GPU(s) outside MRE_EXCLUDE_GPU_UUIDS"
-    export CUDA_VISIBLE_DEVICES="${PICK}"
-    echo "GPUs used: ${PICK} (excluded: ${MRE_EXCLUDE_GPU_UUIDS})" | tee "${JOB_DIR}/gpus_used.txt"
+    export CUDA_DEVICE_ORDER="PCI_BUS_ID"          # CUDA numbers the devices as nvidia-smi does, where the indices come from
+    export CUDA_VISIBLE_DEVICES="${PICK%%|*}"      # device indices, not UUIDs: vLLM reads this variable as numbers
+    # a variable exported after mre_apptainer_args is not in the container's argument list, so rebuild it
+    export MRE_APPTAINER_EXTRA="${MRE_APPTAINER_EXTRA:+${MRE_APPTAINER_EXTRA} }--env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES} --env CUDA_DEVICE_ORDER=${CUDA_DEVICE_ORDER}"
+    mre_apptainer_args "${IMAGE}" "${MODEL_DIR}" "${REPO_DIR}" "${JOB_DIR}"
+    echo "GPUs used: index ${CUDA_VISIBLE_DEVICES} = ${PICK#*|} (excluded: ${MRE_EXCLUDE_GPU_UUIDS})" \
+        | tee "${JOB_DIR}/gpus_used.txt"
+    # in seconds, before the prefetch and the server: what the container's torch really sees
+    SEEN="$(apptainer "${APPTAINER_ARGS[@]}" python3 -c 'import torch; print(torch.cuda.device_count())' \
+        2> "${JOB_DIR}/gpu_exclude.stderr")"
+    [[ "${SEEN}" == "${TP}" ]] || fail_gate gpu_exclude_visible \
+        "container sees ${SEEN:-no} GPU(s) with CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}, expected ${TP}; see ${JOB_DIR}/gpu_exclude.stderr"
 fi
 
 # --- weights into the page cache, before the server's clock starts ---------------

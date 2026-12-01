@@ -72,23 +72,26 @@ mre_server_args() {
     return 0
 }
 
-# mre_pick_gpus EXCLUDE_CSV N   (stdin: one GPU UUID per line, as `nvidia-smi --query-gpu=uuid --format=csv,noheader`)
-# Prints the first N UUIDs not in EXCLUDE_CSV, comma-joined (a CUDA_VISIBLE_DEVICES value); returns 1 if fewer
-# than N are left. Used with MRE_EXCLUDE_GPU_UUIDS: one H200 on kuat2 hung every qwen36 start in CUDA graph capture
+# mre_pick_gpus EXCLUDE_CSV N
+#   (stdin: "<index>, <uuid>" per line, as `nvidia-smi --query-gpu=index,uuid --format=csv,noheader`)
+# Prints "<indices>|<uuids>" for the first N GPUs whose UUID is not in EXCLUDE_CSV; returns 1 if fewer than N
+# are left. The indices are the CUDA_VISIBLE_DEVICES value and the UUIDs are for the record: vLLM reads that
+# variable as device numbers (int()), so a UUID in it kills the server during startup (job 5423317).
+# Used with MRE_EXCLUDE_GPU_UUIDS: one H200 on kuat2 hung every qwen36 start in CUDA graph capture
 # (GPU-c83cbb3f..., jobs 5415677, 5416194, 5420626; eager mode on it ~10x slow, 5416538) while the same job ran on
 # the node's other GPUs (5414591).
 mre_pick_gpus() {
-    local exclude=",${1// /}," need="$2" u
-    local picked=()
-    while read -r u; do
-        u="${u// /}"
+    local exclude=",${1// /}," need="$2" i u
+    local picked=() uuids=()
+    while IFS=, read -r i u; do
+        i="${i// /}" u="${u// /}"
         [[ -z "${u}" || "${exclude}" == *",${u},"* ]] && continue
-        picked+=("${u}")
+        picked+=("${i}") uuids+=("${u}")
         (( ${#picked[@]} == need )) && break
     done
     (( ${#picked[@]} == need )) || return 1
     local IFS=,
-    echo "${picked[*]}"
+    echo "${picked[*]}|${uuids[*]}"
 }
 
 # mre_count_gpus [nvidia-smi-command...]  -> number of GPUs it lists.

@@ -17,7 +17,12 @@ pc = |K & D| / |K| is computed against the class's detecting tests D (from sampl
              return value -> None.
 An edit that gives the same program as an earlier one is run once, under the earlier family.
 
-Writes <dir>/operator_reach.csv. Rule (protocol 9.5, 2026-12-05): weak operator if some edit of
+Writes <dir>/operator_reach.csv. Per family it records the highest pc, the edit that reaches it (among
+ties the one that fails most tests), how many tests that edit fails (n_kill), how many edits reach
+pc = 1 (n_coupled) and how many would by chance (expected_chance: for every edit, the probability that a
+random kill set with the same number of p and gen tests lies inside D, summed). `difference` is the
+reference/fault disagreement on the first detecting test (p tests first), rerun here.
+Rule (protocol 9.5, 2026-12-05): weak operator if some edit of
 `operators` or `stronger` has pc = 1; missing operator if only `other` reaches pc = 1; otherwise "manual"
 (no applicable operator or unclear, decided by hand). Rule 1 (reference-specific) is decided by hand first.
 With --carry-from, also writes <dir>/classification_revised.csv: the earlier label of the same class (joined
@@ -33,6 +38,7 @@ import copy
 import csv
 import dataclasses
 import json
+import math
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -41,8 +47,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analyze_coupling as ac  # noqa: E402
 import ext_common as ec  # noqa: E402
+from run_coupling import solution_programs  # noqa: E402
 from run_witness import contract_for  # noqa: E402
 
+from meta_real_eval.benchmarks import get_benchmark, witness  # noqa: E402
 from meta_real_eval.benchmarks.detection import prepare_primary, primary_cells  # noqa: E402
 from meta_real_eval.core import canary  # noqa: E402
 from meta_real_eval.oracles.coupling import SPEC  # noqa: E402
@@ -142,6 +150,44 @@ def pc(detect, masked, tests, detecting) -> float | None:
     return len(k & d) / len(k) if k else None
 
 
+def kill_set(detect, masked, tests, detecting) -> tuple[set, set, set]:
+    """(valid tests, K, D) restricted to the analysis tests minus the edit's own masked cells."""
+    valid = set(tests) - set(masked)
+    return valid, set(detect) & valid, set(detecting) & valid
+
+
+def chance(detect, masked, tests: dict, detecting) -> float:
+    """P(a random kill set with the same number of tests per source lies inside D); 0 for an empty K.
+    `tests` maps test id to its source (p / gen), the strata of the study's null."""
+    valid, k, d = kill_set(detect, masked, tests, detecting)
+    if not k:
+        return 0.0
+    p = 1.0
+    for source in {tests[t] for t in valid}:
+        n = sum(tests[t] == source for t in k)
+        p *= math.comb(sum(tests[t] == source for t in d), n) / math.comb(sum(tests[t] == source for t in valid), n)
+    return p
+
+
+def difference(ctx: dict, code: str, detecting: list[str]) -> tuple[str, str]:
+    """(test id, what differs) on the class's first detecting test, p tests first."""
+    ordered = sorted(detecting, key=lambda t: (not t.startswith("p:"), t))
+    settings = witness.WitnessSettings(**ctx["settings"])
+    for tid in ordered[:1]:
+        pool_name, sid = tid.split(":", 1)
+        pool = ctx["pools"][pool_name]
+        entry = next(e for e in pool["entries"] if e["scenario"]["scenario_id"] == sid)
+        try:
+            cand = witness._run(ctx["module"], code, pool["header"], [entry["scenario"]], settings, ctx["rules"])[0]
+            res = witness.compare(entry, cand, ctx["rules"])
+        except Exception as exc:
+            return tid, f"runner error: {type(exc).__name__}"
+        if res["nontermination"]:
+            return tid, "nontermination"
+        return tid, str(res["api"]["detail"])[:300] if res["api"] else "no difference on this rerun"
+    return "", ""
+
+
 def rule_label(best: dict) -> str:
     if any(best[f]["pc"] == 1.0 for f in ("operators", "stronger")):
         return "weak operator"
@@ -205,6 +251,7 @@ def main() -> int:
     policy.activate()
     canary.require_canary(policy=policy, timeout_s=cfg.execution.timeout_s, warmup=True)
     tasks, gated = ec.load_tasks(cfg, args.ungated)
+    bench, baseline = get_benchmark(cfg), Path(cfg.extensions.baseline_scores)
     sp = SPEC["primary_pool"]
     rows = []
     for label in sorted({c["task"] for c in cases}):
@@ -221,21 +268,27 @@ def main() -> int:
         n_err = sum(e is not None for _, _, e in cells)
         print(f"[{label}] {len(progs)} edits " + ", ".join(f"{f} {sum(p[0] == f for p in progs)}" for f in FAMILIES)
               + f"; runner errors {n_err}", flush=True)
+        faults = {m["id"]: code for m, code in solution_programs(label, task, bench, baseline)[0]}
         for c in (c for c in cases if c["task"] == label):
-            best = {f: {"pc": None, "edit": "", "n_coupled": 0} for f in FAMILIES}
+            best = {f: {"pc": None, "edit": "", "n_kill": 0, "n_coupled": 0, "expected_chance": 0.0}
+                    for f in FAMILIES}
             for (fam, desc, _), (detect, masked, err) in zip(progs, cells):
                 v = None if err else pc(detect, masked, tests, c["detecting_tests"])
                 if v is None:
                     continue
                 b = best[fam]
+                n_kill = len(kill_set(detect, masked, tests, c["detecting_tests"])[1])
                 b["n_coupled"] += v == 1.0
-                if b["pc"] is None or v > b["pc"]:
-                    b["pc"], b["edit"] = v, desc
+                b["expected_chance"] += chance(detect, masked, tests, c["detecting_tests"])
+                if b["pc"] is None or (v, n_kill) > (b["pc"], b["n_kill"]):
+                    b["pc"], b["edit"], b["n_kill"] = v, desc, n_kill
+            tid, what = difference(ctx, faults[c["class_id"]], c["detecting_tests"])
             rows.append({"case": c["case"], "task": label, "class_id": c["class_id"],
                          "n_detecting": c["n_detecting"], "n_tests": c["n_tests"],
                          **{f"{f}_{k}": ("" if best[f][k] is None else
-                                         round(best[f][k], 4) if k == "pc" else best[f][k])
-                            for f in FAMILIES for k in ("pc", "n_coupled", "edit")},
+                                         round(best[f][k], 4) if k in ("pc", "expected_chance") else best[f][k])
+                            for f in FAMILIES for k in ("pc", "n_coupled", "expected_chance", "n_kill", "edit")},
+                         "difference_test": tid, "difference": what,
                          "runner_errors": n_err, "rule_label": rule_label(best)})
     rows.sort(key=lambda r: r["case"])
     with open(args.dir / "operator_reach.csv", "w", newline="", encoding="utf-8") as f:

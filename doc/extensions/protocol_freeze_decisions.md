@@ -241,6 +241,7 @@ Procedure: the user classifies all 50; a blind second classification of 15 gives
 - **no applicable operator / unclear:** no single edit reaches pc = 1. Decided by hand: *no applicable operator* when the detections come from a redesign (another algorithm, data representation or interface); *unclear* otherwise.
 - **Rule 1 (reference-specific)** is still decided by hand first; the existing rule-1 labels are kept (single rater). With this rule, categories 2–4 cannot overlap, so the tie-break order is only needed for rule 1.
 - **How it is applied:** `scripts/coupling_operator_reach.py` runs every single edit of the three families on the task's primary pool with the pipeline's own runner and comparison (two runs, masked cells dropped), and computes pc against D. It writes `operator_reach.csv` and `classification_revised.csv`, which keeps the earlier label of the same class (`original_label`) next to the rule's label.
+- **First output on the corrected run (job 5457760) and an addition made after seeing it:** the rule gave 4 weak, 12 missing and 34 to decide by hand (0 runner errors). The classes with a coupled edit fail far more of the tests (median |D|/|T| 0.65 weak, 0.75 missing) than those without (0.13), so a single edit with a small kill set can reach pc = 1 by chance. The script now also records, per family, the number of tests the best edit fails, and the number of coupled edits expected by chance (random kill sets of the same size per test source), next to the number observed; it also records the reference/fault difference on one detecting test for the hand decisions. These columns are descriptive and **do not change the rule**; a label whose observed count is not above the chance expectation is reported as weak evidence.
 - **Deviation:** the procedure changed after the first labels had been seen. Both distributions are reported, the original one marked as unverified. The 50 cases are redrawn with the frozen procedure on the corrected run (9.9); labels of classes that stay in the sample are carried over by (task, class id).
 - *Superseded the same day:* a first AI re-check (`qualitative/recheck_weak32/`) asked whether a single edit reproduces the fault's output on one detecting test. That is not the coupling question, so its "26 of 32" figure is not used.
 
@@ -310,7 +311,24 @@ Adjustments (N, filters) may use only these technical metrics and are recorded b
 
 ### 9.8 Results status (endpoints computed 2026-11-22, `results_tier2_ext/coupling/full/endpoints.json`)
 
-**Status 2026-12-05: these numbers come from run C2, which has the generator bug of 9.9.** They stay here as the record of the frozen run. A corrected run (`full_v2`) and the recomputation of everything below are pending. A post-hoc check on these endpoints, dropping the two affected contributing tasks: Δ lift +0.016 (n = 34, Wilcoxon p = 0.44), against +0.026 (n = 36, p = 0.23).
+**Status 2026-12-05: the numbers below ("frozen run") come from run C2, which has the generator bug of 9.9.** They stay as the record of the frozen run. The **corrected run `full_v2`** (freia, job 5457449; only csn_54, post_112, post_227, post_295 re-run; endpoints computed 2026-12-05; independent recompute passed on post_351, post_226, post_295) is the one interpreted:
+
+| | frozen run | corrected run |
+|---|---|---|
+| contributing tasks / fault classes | 36 / 215 | 36 / 210 |
+| primary lift, LLM / operator | 0.117 / 0.091 | 0.114 / 0.086 |
+| primary Δ [95% CI], Wilcoxon p | +0.026 [−0.018, 0.073], 0.23 | **+0.028 [−0.015, 0.077], 0.21** |
+| strict share LLM / operator, p_Holm | 0.45 / 0.30, 0.001 | 0.452 / 0.299, 0.0013 |
+| fault coverage LLM / operator, p_Holm | 0.51 / 0.77, < 0.001 | 0.519 / 0.767, < 0.001 |
+| hidden faults (c), n = 4 | p = 0.5 | p = 0.5 |
+| equalised PC LLM / operator (mean over tasks) | 0.703 / 0.683 | 0.690 / 0.669 (Δ +0.021, p = 0.11) |
+| coupling rate, unequalised: operator / LLM / either | 45% / 46% / 54% | 45% / 45% / 54% (94 / 95 / 113 of 210) |
+| tests detecting a goal, LLM / operator | 42% / 63% | 42% / 62% |
+| strict-share lift Δ, p | +0.073, 0.07 | +0.072 [−0.032, 0.173], 0.083 |
+| coverage lift Δ, p | +0.006, 0.88 | +0.019 [−0.039, 0.082], 0.94 |
+| uncoupled classes (9.5) | 98 | 97 |
+
+Both sources stay above chance (operator lift positive in 31 of 36 tasks, LLM in 24; one-sample p < 0.001). All sensitivities of the lift Δ remain within ±0.05 and non-significant (pool size 40: +0.036; total failures +0.023; P-fail only +0.045; unstratified null +0.007; no deduplication +0.018, n = 53; unequalised max −0.009); the perturbed pool stays infeasible. Coupling × saturation (`doc/saturation/rq_table_coupling_v2.md`, 20/20 checks): +0.028 [−0.018, 0.078] on all 36, −0.017 [−0.078, 0.050] on the 16 non-extreme and −0.035 [−0.105, 0.037] on the 14 baseline-discriminating tasks. **The thesis statement below is unchanged.** Only the rows of post_112, post_227 and post_295 differ between the two runs.
 
 *Wording note (2026-12-05):* the unadjusted equalised PC (descriptive) is LLM 0.703 vs operator 0.683 (Δ +0.020 [−0.030, 0.069], p = 0.11). It is an average over the 36 tasks, each task contributing the mean over its own classes; it is not an average over the 215 fault classes.
 
@@ -353,9 +371,9 @@ Still to do before the results are final (all descriptive or qualitative; none c
 - **Stages that use the generator:** Stage 2 E13 witnesses and Stage 2b coupling (`witness.prepare_task`), and A2, which builds the hidden suites H v1 / v1.1 (`oracles/regression.py`). The A3 prompts already respected the flag (`oracles/agent.py`).
 - **Impact:**
   - *Coupling:* post_227 (9 contributing classes) and post_295 (31) are in the n = 36 population. post_112 was excluded (no_detected_llm) and may change. 10 of the 50 qualitative cases come from the two contributing tasks (post_295: cases 1, 31, 32, 33, 35; post_227: 34, 36, 40, 45, 48), and 9 of them carry the label "weak operator".
-  - *Hidden suites:* post_112, post_227 and post_295 are among the 75 H tasks. For post_112 it is confirmed: the audited tests test_h_0 to test_h_2 build `SessionResetHandler` with a float as `log_func`, and the audit judged exactly these three over-specified (Q1-48 to Q1-50). The H tests of post_227 and post_295 are not stored locally; to check on freia: `grep -nE "get_preview\([^)]" results_tier2_ext/hidden_v1*/RCE_post_snippet_227/hidden_tests.py` and `grep -nE "num_agents|select_tools\([^)]*," results_tier2_ext/hidden_v1*/RCE_post_snippet_295/hidden_tests.py`.
+  - *Hidden suites:* post_112, post_227 and post_295 are among the 75 H tasks, in H v1 and v1.1. post_112: the audited tests test_h_0 to test_h_2 build `SessionResetHandler` with a float as `log_func`, and the audit judged exactly these three over-specified (Q1-48 to Q1-50). Checked on freia 2026-12-05 (`full_v2/h_check.txt`): post_227, all five matching tests in each version call `get_preview` with switched-off values (sets, −169); post_295, one test passes `num_agents=-166` (its other `select_tools` calls pass `None`, the default).
   - *E13 witnesses:* the same tasks ran with the old pools; the witness files are on freia only and have not been checked.
-- **Coupling rerun (freia, after the fix is pulled; the frozen `full/` stays untouched):**
+- **Coupling rerun (steps 1–2 done 2026-12-05, results in 9.8; steps 3–4: table done, classification in progress; the frozen `full/` stays untouched):**
   1. copy every task folder of `full/` except the four affected ones into `full_v2/` (their scenarios are identical), then `sbatch --array=0-0 scripts/slurm/submit_coupling.sh --tasks "RCE_csn_snippet_54 RCE_post_snippet_112 RCE_post_snippet_227 RCE_post_snippet_295" --out results_tier2_ext/coupling/full_v2`;
   2. `analyze_coupling.py --run results_tier2_ext/coupling/full_v2 --technical` (power rule read first), then `--endpoints`; `coupling_recompute.py --run results_tier2_ext/coupling/full_v2` (its structural task choice includes post_295);
   3. locally: `saturation_rq_table.py --coupling results_tier2_ext/coupling/full_v2/endpoints.json --suffix _coupling_v2`;

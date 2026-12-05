@@ -47,6 +47,17 @@ def test_pc_and_rule():
     assert r.rule_label({**best, "stronger": {"pc": 1.0}, "other": {"pc": 1.0}}) == "weak operator"
 
 
+def test_chance_is_the_stratified_probability_that_a_random_kill_set_lies_inside_d():
+    tests = {"p:a": "p", "p:b": "p", "gen:1": "gen", "gen:2": "gen", "gen:3": "gen", "gen:4": "gen"}
+    d = ["p:a", "gen:1", "gen:2"]
+    assert r.chance({"p:a"}, [], tests, d) == 1 / 2                    # 1 of 2 p tests is in D
+    assert r.chance({"gen:1", "gen:2"}, [], tests, d) == 1 / 6          # C(2,2) / C(4,2)
+    assert r.chance({"p:b", "gen:1"}, [], tests, d) == 0.5 * 0.5       # product over strata
+    assert r.chance({"p:a", "p:b"}, [], tests, d) == 0                 # more kills in a stratum than D has
+    assert r.chance(set(), [], tests, d) == 0
+    assert r.chance({"p:a"}, ["p:b"], tests, d) == 1.0                 # masked tests leave the population
+
+
 def test_carry_joins_on_the_class_and_keeps_rule_1(tmp_path):
     (tmp_path / "sample.json").write_text(json.dumps([{"case": 1, "task": "T", "class_id": "a"},
                                                       {"case": 2, "task": "T", "class_id": "b"}]))

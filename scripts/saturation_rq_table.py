@@ -256,7 +256,7 @@ def rq2_cells(sim: dict, cross: dict) -> dict:
 # One run
 # ---------------------------------------------------------------------------
 
-def build_run(name: str, ar, n_perm: int, run=None) -> dict:
+def build_run(name: str, ar, n_perm: int, run=None, coupling: Path = COUPLING_ENDPOINTS) -> dict:
     tier, sim_name, rq4_source = RUNS[name]
     if run is None:
         _, key, ranking = ss.RUNS[sim_name]
@@ -267,7 +267,7 @@ def build_run(name: str, ar, n_perm: int, run=None) -> dict:
     rq1 = rq1_per_task(ar, RESULTS_ROOT[tier])
     rq3 = rq3_per_task(RESULTS_ROOT[tier])
     rq4, rq4_meta = rq4_per_task(rq4_source)
-    cpl = coupling_per_task() if tier == "tier2" else None
+    cpl = coupling_per_task(coupling) if tier == "tier2" else None
 
     table: dict = {"RQ1": {}, "RQ2": rq2_cells(sim, cross), "RQ3": {}, "RQ4": {}}
     for col in COLUMNS:
@@ -463,6 +463,9 @@ def write_tex(res: dict, path: Path) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--permutations", type=int, default=10000)
+    ap.add_argument("--coupling", type=Path, default=COUPLING_ENDPOINTS,
+                    help="coupling endpoints.json (default: the frozen full run)")
+    ap.add_argument("--suffix", default="", help="appended to every output name, so earlier outputs are kept")
     args = ap.parse_args(argv)
     if not (sc.VIEWS / "tier1").exists() or not (sc.VIEWS / "tier2").exists():
         raise SystemExit("views missing: run scripts/saturation_baseline.py first")
@@ -470,23 +473,25 @@ def main(argv=None) -> int:
     results = {}
     for name in RUNS:
         print(f"[{name}] ...", flush=True)
-        results[name] = build_run(name, ar, args.permutations)
+        results[name] = build_run(name, ar, args.permutations, coupling=args.coupling)
     all_checks = [c for r in results.values() for c in r["checks"]]
     for c in all_checks:
         print(("OK   " if c["ok"] else "FAIL ") + f"{c['run']}: {c['check']}  {c['detail'][:120]}")
-    sc.dump(OUT / "rq_table.json", results)
-    write_md(results, sc.DOC / "rq_table.md")
-    write_tex(results["tier2_graded"], sc.DOC / "rq_table_tier2_graded.tex")
-    sc.dump(OUT / "run_manifest.json", {
+    sfx = args.suffix
+    sc.dump(OUT / f"rq_table{sfx}.json", results)
+    write_md(results, sc.DOC / f"rq_table{sfx}.md")
+    write_tex(results["tier2_graded"], sc.DOC / f"rq_table_tier2_graded{sfx}.tex")
+    sc.dump(OUT / f"run_manifest{sfx}.json", {
         "script": "scripts/saturation_rq_table.py", "argv": sys.argv if argv is None else argv,
         "git": sc.git_state(), "permutations": args.permutations, "seed": SEED,
+        "coupling_endpoints": str(args.coupling),
         "inputs": {"simulation": {n: sc.sha256_file(sc.OUT / RUNS[n][1] / "simulation.json") for n in RUNS},
                    "rq4_reanalysis": sc.sha256_file(sc.OUT / "rq4_reanalysis.json"),
                    "tier2_rq4": sc.sha256_file(sc.T2_POST / "rq4" / "summary" / "tier2_rq4.json"),
                    "analysis_summary": {t: sc.sha256_file(p) for t, p in SUMMARY.items()}},
         "checks_ok": f"{sum(c['ok'] for c in all_checks)}/{len(all_checks)}"})
     bad = [c for c in all_checks if not c["ok"]]
-    print(f"\n{len(all_checks) - len(bad)}/{len(all_checks)} checks OK; wrote {OUT} and {sc.DOC / 'rq_table.md'}")
+    print(f"\n{len(all_checks) - len(bad)}/{len(all_checks)} checks OK; wrote {OUT} and {sc.DOC / f'rq_table{sfx}.md'}")
     return int(bool(bad))
 
 

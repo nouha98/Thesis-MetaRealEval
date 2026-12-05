@@ -136,10 +136,14 @@ def literal_src(v: Any) -> str:
 
 
 def args_strategy(params: list[dict]) -> Optional[st.SearchStrategy]:
-    """{"args": [...], "kwargs": {...}} for a callable, or None if a required parameter cannot be generated."""
+    """{"args": [...], "kwargs": {...}} for a callable, or None if a required parameter cannot be generated.
+
+    A parameter with ``"generate": false`` (switched off in the contract review) is never drawn: it is
+    omitted when it has a default, and a required one makes the callable ungeneratable.
+    """
     pos, kw, star = [], {}, None
     for p in params:
-        s = param_strategy(p) if p["kind"] != "varkw" else None
+        s = param_strategy(p) if p["kind"] != "varkw" and p.get("generate", True) else None
         if p["kind"] == "varargs":
             star = st.lists(s, max_size=3) if s is not None else st.just([])
             continue

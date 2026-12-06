@@ -58,16 +58,48 @@ def test_chance_is_the_stratified_probability_that_a_random_kill_set_lies_inside
     assert r.chance({"p:a"}, ["p:b"], tests, d) == 1.0                 # masked tests leave the population
 
 
-def test_carry_joins_on_the_class_and_keeps_rule_1(tmp_path):
+def test_the_analysis_set_and_d_come_from_this_pools_own_cells():
+    pool = {"p:a": "p", "gen:1": "gen", "gen:2": "gen", "gen:3": "gen"}
+    ref = (["gen:3"], [], None)                                   # unstable on the reference
+    fault = (["gen:1", "gen:3"], ["gen:2"], None)                 # gen:2 masked for this program
+    tests = r.analysis_tests(pool, ref, [fault])
+    assert tests == {"p:a": "p", "gen:1": "gen"}
+    d = set(fault[0]) & set(tests)
+    progs = [("operators", "e1", ""), ("other", "e2", ""), ("stronger", "e3", "")]
+    cells = [(["p:a"], [], None), (["gen:1"], [], None), (None, None, "boom")]
+    best = r.reach(tests, d, progs, cells)
+    assert best["other"] == {"pc": 1.0, "n_coupled": 1, "expected_chance": 1.0, "n_kill": 1, "edit": "e2"}
+    assert best["operators"]["pc"] == 0.0 and best["stronger"]["pc"] is None
+    assert r.rule_label(best) == "missing operator"
+
+
+def test_carry_joins_on_the_class_and_carries_no_earlier_label_into_final(tmp_path):
     (tmp_path / "sample.json").write_text(json.dumps([{"case": 1, "task": "T", "class_id": "a"},
                                                       {"case": 2, "task": "T", "class_id": "b"}]))
     with open(tmp_path / "classification_final.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerows([["case", "final"], [1, "weak operator"], [2, r.REF_SPECIFIC]])
+        w.writerows([["case", "final"], [1, "weak operator"], [2, "reference-specific / not a real fault"]])
     rows = [{"case": 7, "task": "T", "class_id": "b", "rule_label": "weak operator"},
             {"case": 8, "task": "T", "class_id": "a", "rule_label": "manual"},
             {"case": 9, "task": "U", "class_id": "c", "rule_label": "missing operator"}]
     out = {x["case"]: x for x in r.carry(tmp_path, rows)}
-    assert out[7]["original_label"] == r.REF_SPECIFIC and out[7]["final"] == r.REF_SPECIFIC
+    assert out[7]["original_label"] == "reference-specific / not a real fault" and out[7]["final"] == "weak operator"
     assert out[8]["original_label"] == "weak operator" and out[8]["final"] == ""
     assert out[9]["original_label"] == "" and out[9]["final"] == "missing operator"
+
+
+def test_evidence_diff_drops_docstrings_only():
+    src = "class K:\n    '''doc.'''\n    def f(self):\n        '''d.'''\n        return 1\n"
+    assert "doc" not in r.bare(src) and "return 1" in r.bare(src)
+    block = "\n".join(r.evidence_block(3, "manual", 1, 5, [("gen:1", ["f()"], "s0: 1 != 2")], src,
+                                        src.replace("return 1", "return 2")))
+    assert "+        return 2" in block and "s0: 1 != 2" in block and "Case 3" in block
+
+
+def test_the_rule_is_not_applied_when_this_pool_disagrees_with_the_run():
+    tests = {"p:a": "p", "gen:1": "gen", "gen:2": "gen"}
+    assert r.pool_status("boom", {"p:a"}, tests, None) == "runner error on the fault"
+    assert r.pool_status(None, set(), tests, None) == "not detected on this pool"
+    assert r.pool_status(None, set(tests), tests, 0.5) == "fails every test on this pool"
+    assert r.pool_status(None, {"p:a"}, tests, 1.0) == "a generated operator mutant is coupled on this pool"
+    assert r.pool_status(None, {"p:a"}, tests, 0.5) is None and r.pool_status(None, {"p:a"}, tests, None) is None

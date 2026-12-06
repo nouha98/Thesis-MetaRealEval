@@ -4,9 +4,12 @@ classification rule of 2026-12-05; read-only, post hoc.)
     python scripts/coupling_operator_reach.py --config config/tier2_extensions.yaml \
         --dir results_tier2_ext/coupling/full_v2/qualitative --carry-from results_tier2_ext/coupling/full/qualitative
 
-For every case in <dir>/sample.json, every single edit of the reference from three families runs on the
-task's primary pool with the pipeline's own runner and comparison (two runs, masked cells dropped), and
-pc = |K & D| / |K| is computed against the class's detecting tests D (from sample.json):
+Generated test pools differ between scripts: Hypothesis draws constants from whatever local modules are
+loaded (protocol 9.10). So everything here is measured on one pool built by this script: the reference, the
+faulty solution of every case in <dir>/sample.json (its class representative), the task's generated operator
+mutants and every single edit. The faults' detecting tests D come from these runs, never from sample.json.
+
+Single edits of the reference, three families (an edit that gives an earlier program is run once):
   operators  AOR, ROR and SDL as implemented, at every site (no 5-per-operator cap; SDL deletes top-level
              statements of the target class's methods);
   stronger   the same operators as Major implements them (Just et al. 2014): ROR also replaces a
@@ -15,19 +18,22 @@ pc = |K & D| / |K| is computed against the class's detecting tests D (from sampl
   other      standard operators outside the set: string constant -> '' ('x' if already empty),
              number -> +1, condition (if / while / conditional expression / and-or operand) -> True / False,
              return value -> None.
-An edit that gives the same program as an earlier one is run once, under the earlier family.
+Rule (protocol 9.5): weak operator if some edit of `operators` or `stronger` has pc = |K & D| / |K| = 1;
+missing operator if only `other` reaches pc = 1; otherwise "manual" (no applicable operator or unclear,
+decided by hand). Rule 1 (reference-specific) is decided by hand first, for every case. The rule is not
+applied when the fault errors, is not detected, fails every test, or is coupled to one of the task's
+generated operator mutants on this pool; the row then names that problem.
 
-Writes <dir>/operator_reach.csv. Per family it records the highest pc, the edit that reaches it (among
-ties the one that fails most tests), how many tests that edit fails (n_kill), how many edits reach
-pc = 1 (n_coupled) and how many would by chance (expected_chance: for every edit, the probability that a
-random kill set with the same number of p and gen tests lies inside D, summed). `difference` is the
-reference/fault disagreement on the first detecting test (p tests first), rerun here.
-Rule (protocol 9.5, 2026-12-05): weak operator if some edit of
-`operators` or `stronger` has pc = 1; missing operator if only `other` reaches pc = 1; otherwise "manual"
-(no applicable operator or unclear, decided by hand). Rule 1 (reference-specific) is decided by hand first.
-With --carry-from, also writes <dir>/classification_revised.csv: the earlier label of the same class (joined
-on task and class id), the rule's label, and `final` prefilled (an earlier reference-specific label is kept;
-"manual" rows are left empty for the rater).
+Writes into <dir>:
+  operator_reach.csv   per case: D size here and in the stored run, P-test detections in both (P scenarios
+                       are the same in every pool, generated ones are not), the best generated operator
+                       mutant here, and per family the highest pc, the edit (among ties the one that
+                       fails most tests), its n_kill, the number of coupled edits and the number expected by
+                       chance (random kill sets with the same number of p and gen tests, summed over edits);
+  review_evidence.md   per task the reference, per case up to three detecting scenarios of THIS pool with
+                       the observed difference, and the fault's diff without docstrings;
+  classification_revised.csv (with --carry-from)  the earlier label of the same class, the rule's label and
+                       `final` prefilled by the rule ("manual" rows empty).
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ import ast
 import copy
 import csv
 import dataclasses
+import difflib
 import json
 import math
 import sys
@@ -45,19 +52,19 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import analyze_coupling as ac  # noqa: E402
 import ext_common as ec  # noqa: E402
-from run_coupling import solution_programs  # noqa: E402
+from run_coupling import mutant_programs, solution_programs  # noqa: E402
 from run_witness import contract_for  # noqa: E402
 
 from meta_real_eval.benchmarks import get_benchmark, witness  # noqa: E402
 from meta_real_eval.benchmarks.detection import prepare_primary, primary_cells  # noqa: E402
 from meta_real_eval.core import canary  # noqa: E402
 from meta_real_eval.oracles.coupling import SPEC  # noqa: E402
+from meta_real_eval.oracles.fault_groups import load_split  # noqa: E402
 from meta_real_eval.stage0 import corpus_builder as cb  # noqa: E402
 
 FAMILIES = ("operators", "stronger", "other")
-REF_SPECIFIC = "reference-specific / not a real fault"
+N_EXAMPLES = 3
 
 
 def _slots(tree):
@@ -143,17 +150,16 @@ def edits(ref: str, class_name: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def pc(detect, masked, tests, detecting) -> float | None:
-    """|K & D| / |K| over the analysis tests minus the edit's own masked cells; None if K is empty."""
-    valid = set(tests) - set(masked)
-    k, d = set(detect) & valid, set(detecting) & valid
-    return len(k & d) / len(k) if k else None
-
-
 def kill_set(detect, masked, tests, detecting) -> tuple[set, set, set]:
     """(valid tests, K, D) restricted to the analysis tests minus the edit's own masked cells."""
     valid = set(tests) - set(masked)
     return valid, set(detect) & valid, set(detecting) & valid
+
+
+def pc(detect, masked, tests, detecting) -> float | None:
+    """|K & D| / |K|; None if K is empty."""
+    _, k, d = kill_set(detect, masked, tests, detecting)
+    return len(k & d) / len(k) if k else None
 
 
 def chance(detect, masked, tests: dict, detecting) -> float:
@@ -169,29 +175,93 @@ def chance(detect, masked, tests: dict, detecting) -> float:
     return p
 
 
-def difference(ctx: dict, code: str, detecting: list[str]) -> tuple[str, str]:
-    """(test id, what differs) on the class's first detecting test, p tests first."""
-    ordered = sorted(detecting, key=lambda t: (not t.startswith("p:"), t))
-    settings = witness.WitnessSettings(**ctx["settings"])
-    for tid in ordered[:1]:
-        pool_name, sid = tid.split(":", 1)
-        pool = ctx["pools"][pool_name]
-        entry = next(e for e in pool["entries"] if e["scenario"]["scenario_id"] == sid)
-        try:
-            cand = witness._run(ctx["module"], code, pool["header"], [entry["scenario"]], settings, ctx["rules"])[0]
-            res = witness.compare(entry, cand, ctx["rules"])
-        except Exception as exc:
-            return tid, f"runner error: {type(exc).__name__}"
-        if res["nontermination"]:
-            return tid, "nontermination"
-        return tid, str(res["api"]["detail"])[:300] if res["api"] else "no difference on this rerun"
-    return "", ""
+def analysis_tests(pool_tests: dict, reference: tuple, others: list[tuple]) -> dict:
+    """The pool's valid tests minus those unstable on the reference or masked for any of `others` (the rule
+    of analyze_coupling.inputs, applied to the programs run here). Cells are (detect, masked, error)."""
+    drop = set(reference[0] or ()) | set(reference[1] or ())
+    for _, masked, _ in others:
+        drop |= set(masked or ())
+    return {t: s for t, s in pool_tests.items() if t not in drop}
+
+
+def reach(tests: dict, detecting: set, progs: list[tuple], cells: list[tuple]) -> dict:
+    """Per family: the best pc against `detecting`, its edit and n_kill, coupled edits observed and expected."""
+    best = {f: {"pc": None, "n_coupled": 0, "expected_chance": 0.0, "n_kill": 0, "edit": ""} for f in FAMILIES}
+    for (family, desc, _), (detect, masked, err) in zip(progs, cells):
+        v = None if err else pc(detect, masked, tests, detecting)
+        if v is None:
+            continue
+        b = best[family]
+        n_kill = len(kill_set(detect, masked, tests, detecting)[1])
+        b["n_coupled"] += v == 1.0
+        b["expected_chance"] += chance(detect, masked, tests, detecting)
+        if b["pc"] is None or (v, n_kill) > (b["pc"], b["n_kill"]):
+            b["pc"], b["edit"], b["n_kill"] = v, desc, n_kill
+    return best
 
 
 def rule_label(best: dict) -> str:
     if any(best[f]["pc"] == 1.0 for f in ("operators", "stronger")):
         return "weak operator"
     return "missing operator" if best["other"]["pc"] == 1.0 else "manual"
+
+
+def pool_status(fault_error, detecting: set, tests: dict, generated_pc) -> str | None:
+    """Why the rule cannot be applied on this pool, or None. The class was a near-miss and uncoupled on the
+    detection run's pool; on this pool it may not be (9.10). Such cases are decided by hand."""
+    if fault_error:
+        return "runner error on the fault"
+    if not detecting:
+        return "not detected on this pool"
+    if detecting == set(tests):
+        return "fails every test on this pool"          # then any edit would count as coupled
+    if generated_pc == 1.0:
+        return "a generated operator mutant is coupled on this pool"
+    return None
+
+
+def examples(ctx: dict, code: str, detecting, n: int = N_EXAMPLES) -> list[tuple[str, list[str], str]]:
+    """(test id, scenario steps, what differs) for the first n detecting tests of this pool, p tests first."""
+    settings = witness.WitnessSettings(**ctx["settings"])
+    out = []
+    for tid in sorted(detecting, key=lambda t: (not t.startswith("p:"), t))[:n]:
+        pool_name, sid = tid.split(":", 1)
+        pool = ctx["pools"][pool_name]
+        entry = next(e for e in pool["entries"] if e["scenario"]["scenario_id"] == sid)
+        try:
+            cand = witness._run(ctx["module"], code, pool["header"], [entry["scenario"]], settings, ctx["rules"])[0]
+            res = witness.compare(entry, cand, ctx["rules"])
+            what = ("nontermination" if res["nontermination"]
+                    else str(res["api"]["detail"])[:300] if res["api"] else "no difference on this rerun")
+        except Exception as exc:
+            what = f"runner error: {type(exc).__name__}"
+        out.append((tid, [s["src"] for s in entry["scenario"]["steps"]], what))
+    return out
+
+
+def bare(src: str) -> str:
+    """The program without docstrings and comments, for a readable diff."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.stmt) and cb._is_docstring(body[0]):
+            node.body = body[1:] or [ast.Pass()]
+    return ast.unparse(tree)
+
+
+def evidence_block(case: int, rule: str, n_here: int, n_tests: int, shown, ref: str, fault: str) -> list[str]:
+    lines = difflib.unified_diff(bare(ref).splitlines(), bare(fault).splitlines(), "reference", "fault",
+                                 n=2, lineterm="")
+    diff = list(lines)
+    md = [f"### Case {case}", "", f"Rule result: **{rule}**. Detected by {n_here} of {n_tests} tests.", ""]
+    for tid, steps, what in shown:
+        md += [f"Detecting scenario `{tid}`, difference: `{what}`", "", "```python", *steps, "```", ""]
+    md += ["```diff", *diff[:150], *([f"... ({len(diff) - 150} more lines)"] if len(diff) > 150 else []), "```", "",
+           "Reference-specific (rule 1)? ____   Label: ____", ""]
+    return md
 
 
 _W: dict = {}
@@ -221,19 +291,15 @@ def run_all(ctx, codes, workers):
 
 
 def carry(old_dir: Path, rows: list[dict]) -> list[dict]:
-    """Earlier labels joined on (task, class id); `final` prefilled by the rule."""
+    """Earlier labels joined on (task, class id), next to the rule's label. No earlier label is carried into
+    `final`: the first review's scenarios came from another pool (9.10), so rule 1 is checked again."""
     old_sample = {c["case"]: c for c in json.loads((old_dir / "sample.json").read_text(encoding="utf-8"))}
     old = {(old_sample[int(r["case"])]["task"], old_sample[int(r["case"])]["class_id"]): r["final"]
            for r in csv.DictReader(open(old_dir / "classification_final.csv", encoding="utf-8-sig"))}
-    out = []
-    for r in rows:
-        before = old.get((r["task"], r["class_id"]), "")
-        final = REF_SPECIFIC if before == REF_SPECIFIC else "" if r["rule_label"] == "manual" else r["rule_label"]
-        out.append({"case": r["case"], "task": r["task"], "class_id": r["class_id"], "original_label": before,
-                    "rule_label": r["rule_label"], "final": final,
-                    "note": "rule 1 kept from the earlier review" if before == REF_SPECIFIC else
-                            "no earlier label (new in this sample)" if not before else ""})
-    return out
+    return [{"case": r["case"], "task": r["task"], "class_id": r["class_id"],
+             "original_label": old.get((r["task"], r["class_id"]), ""), "rule_label": r["rule_label"],
+             "final": r["rule_label"] if r["rule_label"] in ("weak operator", "missing operator") else "",
+             "note": ""} for r in rows]
 
 
 def main() -> int:
@@ -246,57 +312,75 @@ def main() -> int:
     args = ap.parse_args()
     cfg = ec.load_ext_config(args.config)
     cases = json.loads((args.dir / "sample.json").read_text(encoding="utf-8"))
-    dets = {d["task"]: d for d in ac.load_run(args.dir.parent)}
     policy = dataclasses.replace(cfg.extensions.exec_policy.to_policy(), isolate_home=True)
     policy.activate()
     canary.require_canary(policy=policy, timeout_s=cfg.execution.timeout_s, warmup=True)
     tasks, gated = ec.load_tasks(cfg, args.ungated)
     bench, baseline = get_benchmark(cfg), Path(cfg.extensions.baseline_scores)
+    groups, _ = load_split(ec.PROTOCOL_DIR / "fault_split_v1.json")
     sp = SPEC["primary_pool"]
     rows = []
+    md = ["# Review evidence (all scenarios and differences come from one test pool)", "",
+          "Decide rule 1 first for every case: is the difference on an output that the docstring or contract "
+          "leaves unspecified, or where the reference contradicts the docstring? Then, for \"manual\" cases only: "
+          "*no applicable operator* when the detections come from a redesign (another algorithm, data "
+          "representation or interface), *unclear* otherwise. A case whose rule result names a problem with "
+          "this pool (runner error, not detected, fails every test, coupled to a generated mutant) is "
+          "*unclear* unless rule 1 applies.", ""]
     for label in sorted({c["task"] for c in cases}):
         task = tasks[label]
         contract, _ = contract_for(label)
         excluded = set(task.meta.get("scenarios", {}).get("excluded", {})) if gated else set()
         ctx = prepare_primary(task, contract, sp["n_generated"], cfg.extensions.seed + sp["seed_offset"],
                               excluded, gated, sp["timeout_s"], sp["max_calls"])
-        tests = ac.inputs(dets[label])[0]
-        if not set(tests) <= set(ctx["tests"]):        # the regenerated pool must be the run's pool
-            raise SystemExit(f"{label}: regenerated pool lacks {len(set(tests) - set(ctx['tests']))} analysis tests")
+        mine = [c for c in cases if c["task"] == label]
+        solutions = {m["id"]: code for m, code in solution_programs(label, task, bench, baseline)[0]}
+        faults = [solutions[c["class_id"]] for c in mine]
+        generated = [code for m, code in mutant_programs(label, task, bench, groups, baseline)
+                     if m["source"] == "operator" and code]
         progs = edits(task.reference_code, contract["class_name"])
-        cells = run_all(ctx, [code for _, _, code in progs], args.workers)
+        codes = [task.reference_code, *faults, *generated, *(code for _, _, code in progs)]
+        cells = run_all(ctx, codes, args.workers)
+        a, b = 1 + len(faults), 1 + len(faults) + len(generated)
+        ref_cells, fault_cells, gen_cells, edit_cells = cells[0], cells[1:a], cells[a:b], cells[b:]
+        if ref_cells[2]:
+            raise SystemExit(f"{label}: the reference did not run: {ref_cells[2]}")
+        tests = analysis_tests(ctx["tests"], ref_cells, fault_cells + gen_cells)
         n_err = sum(e is not None for _, _, e in cells)
         print(f"[{label}] {len(progs)} edits " + ", ".join(f"{f} {sum(p[0] == f for p in progs)}" for f in FAMILIES)
-              + f"; runner errors {n_err}", flush=True)
-        faults = {m["id"]: code for m, code in solution_programs(label, task, bench, baseline)[0]}
-        for c in (c for c in cases if c["task"] == label):
-            best = {f: {"pc": None, "edit": "", "n_kill": 0, "n_coupled": 0, "expected_chance": 0.0}
-                    for f in FAMILIES}
-            for (fam, desc, _), (detect, masked, err) in zip(progs, cells):
-                v = None if err else pc(detect, masked, tests, c["detecting_tests"])
-                if v is None:
-                    continue
-                b = best[fam]
-                n_kill = len(kill_set(detect, masked, tests, c["detecting_tests"])[1])
-                b["n_coupled"] += v == 1.0
-                b["expected_chance"] += chance(detect, masked, tests, c["detecting_tests"])
-                if b["pc"] is None or (v, n_kill) > (b["pc"], b["n_kill"]):
-                    b["pc"], b["edit"], b["n_kill"] = v, desc, n_kill
-            tid, what = difference(ctx, faults[c["class_id"]], c["detecting_tests"])
+              + f"; {len(tests)} tests; runner errors {n_err}", flush=True)
+        md += [f"## {label}", "", "Reference:", "", "```python", task.reference_code.rstrip(), "```", ""]
+        for c, fault, cell in zip(mine, faults, fault_cells):
+            d = set(cell[0] or ()) & set(tests)
+            best = reach(tests, d, progs, edit_cells)
+            gen_pc = [pc(det, masked, tests, d) for det, masked, err in gen_cells if not err]
+            gen_pc = max((v for v in gen_pc if v is not None), default=None)
+            rule = pool_status(cell[2], d, tests, gen_pc) or rule_label(best)
+            shown = examples(ctx, fault, d)
+            p_stored = {t for t in c["detecting_tests"] if t.startswith("p:")}     # P scenarios: same in every pool
+            p_here = {t for t in d if t.startswith("p:")}
             rows.append({"case": c["case"], "task": label, "class_id": c["class_id"],
-                         "n_detecting": c["n_detecting"], "n_tests": c["n_tests"],
+                         "n_detecting_stored": c["n_detecting"], "n_detecting_here": len(d), "n_tests_here": len(tests),
+                         "p_detecting_stored": len(p_stored), "p_detecting_here": len(p_here),
+                         "p_detecting_both": len(p_stored & p_here),
+                         "generated_operator_pc": "" if gen_pc is None else round(gen_pc, 4),
                          **{f"{f}_{k}": ("" if best[f][k] is None else
                                          round(best[f][k], 4) if k in ("pc", "expected_chance") else best[f][k])
                             for f in FAMILIES for k in ("pc", "n_coupled", "expected_chance", "n_kill", "edit")},
-                         "difference_test": tid, "difference": what,
-                         "runner_errors": n_err, "rule_label": rule_label(best)})
+                         "runner_errors": n_err, "rule_label": rule})
+            md += evidence_block(c["case"], rule, len(d), len(tests), shown, task.reference_code, fault)
     rows.sort(key=lambda r: r["case"])
     with open(args.dir / "operator_reach.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    print(f"wrote {args.dir / 'operator_reach.csv'}: " +
-          ", ".join(f"{k} {sum(r['rule_label'] == k for r in rows)}" for k in ("weak operator", "missing operator", "manual")))
+    (args.dir / "review_evidence.md").write_text("\n".join(md), encoding="utf-8")
+    counts = {}
+    for r in rows:
+        counts[r["rule_label"]] = counts.get(r["rule_label"], 0) + 1
+    print(f"wrote {args.dir / 'operator_reach.csv'}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    print(f"P-test detections, stored run vs this pool: {sum(r['p_detecting_stored'] for r in rows)} vs "
+          f"{sum(r['p_detecting_here'] for r in rows)}, in both {sum(r['p_detecting_both'] for r in rows)}")
     if args.carry_from:
         rev = carry(args.carry_from, rows)
         with open(args.dir / "classification_revised.csv", "w", newline="", encoding="utf-8") as f:

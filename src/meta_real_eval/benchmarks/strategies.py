@@ -14,7 +14,10 @@ Safety and determinism:
 * set literals are written with sorted elements, so a scenario's source does
   not depend on hash randomisation;
 * :func:`generate_scenarios` is seeded per task and pinned to the Hypothesis
-  version in ``pyproject.toml``.
+  version in ``pyproject.toml``. It is NOT reproducible across processes in
+  general: Hypothesis also draws code constants from the local source files
+  loaded at that moment (protocol_freeze_decisions.md 9.10). Use one pool per
+  task per process and store it if it must be replayed.
 
 Shrinking of distinguishing scenarios is done by the witness engine on this
 structured form (``meta``): steps are removed and arguments simplified while
@@ -233,7 +236,8 @@ def task_seed(label: str, base_seed: int) -> int:
 
 
 def generate_scenarios(contract: dict, n: int, base_seed: int, max_calls: int = 6) -> list[dict]:
-    """Up to ``n`` distinct contract-valid scenarios, deterministic for (contract, seed, Hypothesis version)."""
+    """Up to ``n`` distinct contract-valid scenarios for (contract, seed, Hypothesis version) and the local
+    modules loaded in this process (see the module docstring)."""
     strat = scenario_strategy(contract, max_calls)
     if strat is None:
         return []

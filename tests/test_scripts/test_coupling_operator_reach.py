@@ -103,3 +103,47 @@ def test_the_rule_is_not_applied_when_this_pool_disagrees_with_the_run():
     assert r.pool_status(None, set(tests), tests, 0.5) == "fails every test on this pool"
     assert r.pool_status(None, {"p:a"}, tests, 1.0) == "a generated operator mutant is coupled on this pool"
     assert r.pool_status(None, {"p:a"}, tests, 0.5) is None and r.pool_status(None, {"p:a"}, tests, None) is None
+
+
+def test_differences_are_grouped_by_call_and_kind_largest_first():
+    diffs = [("gen:1", "add", "value", "obj.add(2) -> s1: 3 != 4"), ("gen:2", "add", "value", "x"),
+             ("p:a", "add", "exception", "y"), ("gen:3", "add", "value", "")]
+    groups = r.group_differences(diffs)
+    assert groups[0][:3] == ("add", "value", 3) and len(groups[0][3]) == 2 and groups[1][:3] == ("add", "exception", 1)
+
+
+def test_frozen_constants_make_the_pool_independent_of_newly_loaded_local_files(tmp_path, monkeypatch):
+    import importlib
+    from hypothesis.internal.conjecture import providers
+    from meta_real_eval.benchmarks import contracts as C
+    from meta_real_eval.benchmarks.strategies import generate_scenarios
+    from fixtures import DEPENDENCY_SCAN, make_task
+    monkeypatch.setattr(providers, "_get_local_constants", providers._get_local_constants)   # restored afterwards
+    contract = C.draft_contract(make_task(), DEPENDENCY_SCAN)
+    try:
+        r.freeze_hypothesis_constants()
+        before = [s["steps"] for s in generate_scenarios(contract, 40, 7, 4)]
+        # in-range code constants (ints 101..400, short safe strings): without the freeze, loading this file
+        # changes 5 of these 40 scenarios (checked 2026-12-06)
+        (tmp_path / "pool_noise_mod.py").write_text(
+            "A = [" + ", ".join(str(101 + i) for i in range(300)) + "]\n"
+            "B = [" + ", ".join(repr(f"w{i}q") for i in range(200)) + "]\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        importlib.import_module("pool_noise_mod")
+        assert [s["steps"] for s in generate_scenarios(contract, 40, 7, 4)] == before
+    finally:
+        providers.CONSTANTS_CACHE.cache.clear()
+
+
+def test_second_rater_sheet_is_cut_from_the_review_evidence(tmp_path):
+    import coupling_review_shares as sh
+    (tmp_path / "review_evidence.md").write_text(
+        "# Review evidence\n\nguide\n\n## T1\n\nref1\n\n### Case 1\n\nA\n\n### Case 2\n\nB\n\n## T2\n\nref2\n\n### Case 3\n\nC\n",
+        encoding="utf-8")
+    cases = [{"case": k} for k in (1, 2, 3)]
+    picked = sh.second_sheet(tmp_path, cases, 3)
+    text = (tmp_path / "second_rater.md").read_text(encoding="utf-8")
+    assert picked == [1, 2, 3] and "guide" in text and "ref1" in text and "ref2" in text and "### Case 3" in text
+    sh.second_sheet(tmp_path, cases, 1)
+    one = (tmp_path / "second_rater.md").read_text(encoding="utf-8")
+    assert one.count("### Case") == 1

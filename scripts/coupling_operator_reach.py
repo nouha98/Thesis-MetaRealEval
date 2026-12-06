@@ -30,8 +30,11 @@ Writes into <dir>:
                        mutant here, and per family the highest pc, the edit (among ties the one that
                        fails most tests), its n_kill, the number of coupled edits and the number expected by
                        chance (random kill sets with the same number of p and gen tests, summed over edits);
-  review_evidence.md   per task the reference, per case up to three detecting scenarios of THIS pool with
-                       the observed difference, and the fault's diff without docstrings;
+  review_evidence.md   per task the reference; per case three detecting scenarios of THIS pool in full, ALL
+                       detecting tests grouped by the call where the fault first differs (also the CSV column
+                       differing_calls), and the fault's diff without docstrings;
+The pool is built without Hypothesis's local-constant draws (freeze_hypothesis_constants), so reruns and
+edits of this script give the same pool.
   classification_revised.csv (with --carry-from)  the earlier label of the same class, the rule's label and
                        `final` prefilled by the rule ("manual" rows empty).
 """
@@ -56,6 +59,7 @@ import ext_common as ec  # noqa: E402
 from run_coupling import mutant_programs, solution_programs  # noqa: E402
 from run_witness import contract_for  # noqa: E402
 
+from meta_real_eval.benchmarks import contracts as C  # noqa: E402
 from meta_real_eval.benchmarks import get_benchmark, witness  # noqa: E402
 from meta_real_eval.benchmarks.detection import prepare_primary, primary_cells  # noqa: E402
 from meta_real_eval.core import canary  # noqa: E402
@@ -65,6 +69,17 @@ from meta_real_eval.stage0 import corpus_builder as cb  # noqa: E402
 
 FAMILIES = ("operators", "stronger", "other")
 N_EXAMPLES = 3
+DIFF_LINES = 400
+
+
+def freeze_hypothesis_constants() -> None:
+    """Hypothesis otherwise also draws constants from the local source files loaded in this process (9.10),
+    so the pool would change with any edit of this script. Here no local constants are used: the pool is the
+    same on every run. Hypothesis internals, pinned version 6.170.15."""
+    from hypothesis.internal.conjecture import providers
+    empty = providers.Constants()
+    providers._get_local_constants = lambda: empty
+    providers.CONSTANTS_CACHE.cache.clear()
 
 
 def _slots(tree):
@@ -239,6 +254,45 @@ def examples(ctx: dict, code: str, detecting, n: int = N_EXAMPLES) -> list[tuple
     return out
 
 
+def all_differences(ctx: dict, code: str, detecting) -> list[tuple[str, str, str, str]]:
+    """(test id, callable, kind, "step -> difference") for EVERY detecting test, from one run of the fault."""
+    settings = witness.WitnessSettings(**ctx["settings"])
+    by_pool: dict = {}
+    for tid in sorted(detecting):
+        pool_name, sid = tid.split(":", 1)
+        by_pool.setdefault(pool_name, []).append((tid, sid))
+    out = []
+    for pool_name, items in by_pool.items():
+        pool = ctx["pools"][pool_name]
+        entries = {e["scenario"]["scenario_id"]: e for e in pool["entries"]}
+        chosen = [entries[sid] for _, sid in items]
+        try:
+            cands = witness._run(ctx["module"], code, pool["header"], [e["scenario"] for e in chosen], settings,
+                                 ctx["rules"])
+        except Exception as exc:
+            out += [(tid, "?", f"runner error: {type(exc).__name__}", "") for tid, _ in items]
+            continue
+        for (tid, _), e, cand in zip(items, chosen, cands):
+            res = witness.compare(e, cand, ctx["rules"])
+            api = res["api"]
+            if api:
+                step = e["scenario"]["steps"][api["step"]]["src"] if api["step"] is not None else ""
+                name = (C.step_callable(step, pool["alias"], ctx["class_name"]) or step[:30]) if step else "(crash)"
+                kind = "exception" if api["kind"] == "api_exception" else "value"
+                out.append((tid, name, kind, f"{step[:80]} -> {str(api['detail'])[:120]}"))
+            else:
+                out.append((tid, "?", "nontermination" if res["nontermination"] else "no difference on this rerun", ""))
+    return out
+
+
+def group_differences(diffs) -> list[tuple[str, str, int, list[str]]]:
+    """(callable, kind, number of tests, up to two examples), largest group first."""
+    groups: dict = {}
+    for tid, name, kind, example in diffs:
+        groups.setdefault((name, kind), []).append(f"`{tid}`: {example}" if example else f"`{tid}`")
+    return sorted(((n, k, len(v), v[:2]) for (n, k), v in groups.items()), key=lambda g: (-g[2], g[0], g[1]))
+
+
 def bare(src: str) -> str:
     """The program without docstrings and comments, for a readable diff."""
     try:
@@ -252,14 +306,21 @@ def bare(src: str) -> str:
     return ast.unparse(tree)
 
 
-def evidence_block(case: int, rule: str, n_here: int, n_tests: int, shown, ref: str, fault: str) -> list[str]:
+def evidence_block(case: int, rule: str, n_here: int, n_tests: int, shown, ref: str, fault: str,
+                   groups=()) -> list[str]:
     lines = difflib.unified_diff(bare(ref).splitlines(), bare(fault).splitlines(), "reference", "fault",
                                  n=2, lineterm="")
     diff = list(lines)
     md = [f"### Case {case}", "", f"Rule result: **{rule}**. Detected by {n_here} of {n_tests} tests.", ""]
     for tid, steps, what in shown:
         md += [f"Detecting scenario `{tid}`, difference: `{what}`", "", "```python", *steps, "```", ""]
-    md += ["```diff", *diff[:150], *([f"... ({len(diff) - 150} more lines)"] if len(diff) > 150 else []), "```", "",
+    if groups:
+        md += [f"All {n_here} detecting tests, by the call where the fault first differs:", ""]
+        for name, kind, n, ex in groups:
+            md += [f"- `{name}` ({kind}): {n} test(s)"] + [f"  - {e}" for e in ex]
+        md += [""]
+    md += ["```diff", *diff[:DIFF_LINES],
+           *([f"... ({len(diff) - DIFF_LINES} more lines)"] if len(diff) > DIFF_LINES else []), "```", "",
            "Reference-specific (rule 1)? ____   Label: ____", ""]
     return md
 
@@ -312,6 +373,7 @@ def main() -> int:
     args = ap.parse_args()
     cfg = ec.load_ext_config(args.config)
     cases = json.loads((args.dir / "sample.json").read_text(encoding="utf-8"))
+    freeze_hypothesis_constants()
     policy = dataclasses.replace(cfg.extensions.exec_policy.to_policy(), isolate_home=True)
     policy.activate()
     canary.require_canary(policy=policy, timeout_s=cfg.execution.timeout_s, warmup=True)
@@ -321,8 +383,9 @@ def main() -> int:
     sp = SPEC["primary_pool"]
     rows = []
     md = ["# Review evidence (all scenarios and differences come from one test pool)", "",
-          "Decide rule 1 first for every case: is the difference on an output that the docstring or contract "
-          "leaves unspecified, or where the reference contradicts the docstring? Then, for \"manual\" cases only: "
+          "Decide rule 1 first for every case, from the list of ALL detecting tests (not only the examples): "
+          "rule 1 applies only if every group concerns an output that the docstring or contract leaves "
+          "unspecified, or where the reference contradicts the docstring. Then, for \"manual\" cases only: "
           "*no applicable operator* when the detections come from a redesign (another algorithm, data "
           "representation or interface), *unclear* otherwise. A case whose rule result names a problem with "
           "this pool (runner error, not detected, fails every test, coupled to a generated mutant) is "
@@ -357,6 +420,7 @@ def main() -> int:
             gen_pc = max((v for v in gen_pc if v is not None), default=None)
             rule = pool_status(cell[2], d, tests, gen_pc) or rule_label(best)
             shown = examples(ctx, fault, d)
+            diff_groups = group_differences(all_differences(ctx, fault, d))
             p_stored = {t for t in c["detecting_tests"] if t.startswith("p:")}     # P scenarios: same in every pool
             p_here = {t for t in d if t.startswith("p:")}
             rows.append({"case": c["case"], "task": label, "class_id": c["class_id"],
@@ -367,8 +431,10 @@ def main() -> int:
                          **{f"{f}_{k}": ("" if best[f][k] is None else
                                          round(best[f][k], 4) if k in ("pc", "expected_chance") else best[f][k])
                             for f in FAMILIES for k in ("pc", "n_coupled", "expected_chance", "n_kill", "edit")},
+                         "differing_calls": "; ".join(f"{n}:{k} {cnt}" for n, k, cnt, _ in diff_groups),
                          "runner_errors": n_err, "rule_label": rule})
-            md += evidence_block(c["case"], rule, len(d), len(tests), shown, task.reference_code, fault)
+            md += evidence_block(c["case"], rule, len(d), len(tests), shown, task.reference_code, fault,
+                                 diff_groups)
     rows.sort(key=lambda r: r["case"])
     with open(args.dir / "operator_reach.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))

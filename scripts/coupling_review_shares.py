@@ -66,11 +66,20 @@ def cluster_ci(cases: list[dict]) -> dict:
 def second_sheet(folder: Path, cases: list[dict], n: int) -> list[int]:
     picked = sorted(c["case"] for c in cases)
     picked = sorted(picked, key=lambda k: hashlib.sha256(f"second|{k}".encode()).hexdigest())[:n]
-    text = (folder / "sheet.md").read_text(encoding="utf-8")
-    head, *blocks = re.split(r"(?m)^(?=## Case \d+:)", text)
-    keep = [b for b in blocks if int(re.match(r"## Case (\d+):", b).group(1)) in picked]
-    guide = re.split(r"\d+ of \d+ uncoupled", head)[0] + head[head.index("**Guide"):]   # no sample counts
-    (folder / "second_rater.md").write_text(guide + "".join(keep), encoding="utf-8")
+    evidence = folder / "review_evidence.md"          # one pool for every program shown (protocol 9.10)
+    if evidence.exists():
+        head, *tasks = re.split(r"(?m)^(?=## )", evidence.read_text(encoding="utf-8"))
+        out = [head]
+        for t in tasks:
+            top, *blocks = re.split(r"(?m)^(?=### Case \d+)", t)
+            keep = [b for b in blocks if int(re.match(r"### Case (\d+)", b).group(1)) in picked]
+            out += [top, *keep] if keep else []
+        text = "".join(out)
+    else:
+        head, *blocks = re.split(r"(?m)^(?=## Case \d+:)", (folder / "sheet.md").read_text(encoding="utf-8"))
+        keep = [b for b in blocks if int(re.match(r"## Case (\d+):", b).group(1)) in picked]
+        text = re.split(r"\d+ of \d+ uncoupled", head)[0] + head[head.index("**Guide"):] + "".join(keep)
+    (folder / "second_rater.md").write_text(text, encoding="utf-8")
     with open(folder / "second_rater.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["case", "category", "note"])

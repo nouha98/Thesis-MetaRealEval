@@ -1,0 +1,31 @@
+id,program,completions,verdict,fault_hit_post_hoc
+V2-1,RCE_post_snippet_312/11d02e14d7e9ea67,1,unclear,yes
+V2-2,RCE_post_snippet_219/f3f85b29310634ca,1,true fault,no
+V2-3,RCE_csn_snippet_53/78f1534a7b6dc8ba,1,erroneous rejection,
+V2-4,RCE_csn_snippet_82/3e3685b0624cd354,1,true fault,no
+V2-5,RCE_post_snippet_219/5cb4a25c85432eeb,1,erroneous rejection,
+V2-6,RCE_post_snippet_219/81c99383191b0a70,1,erroneous rejection,
+V2-7,RCE_post_snippet_219/05a19ea7f329cc3d,1,true fault,no
+V2-8,RCE_post_snippet_219/673899de5967b522,1,erroneous rejection,
+V2-9,RCE_csn_snippet_82/541e54c9a3c357c5,1,true fault,no
+V2-10,RCE_post_snippet_219/ba9d148706e2c53a,1,true fault,no
+V2-11,RCE_post_snippet_219/8a1213cf539dd6ed,1,erroneous rejection,
+V2-12,RCE_post_snippet_219/27a5f1fa1ec50083,1,true fault,no
+V2-13,RCE_csn_snippet_82/62649bdd74f2058e,1,erroneous rejection,
+V2-14,RCE_post_snippet_219/b6237fb6e4861ac8,2,erroneous rejection,
+V2-15,RCE_post_snippet_219/af29b20a1bd840e6,1,true fault,no
+V2-16,RCE_post_snippet_219/9e654c1e2ef71207,1,erroneous rejection,
+V2-17,RCE_post_snippet_219/9e69cc025f6ea714,1,erroneous rejection,
+V2-18,RCE_csn_snippet_82/e75dc408ae0a6605,1,true fault,no
+V2-19,RCE_post_snippet_312/254808f38778c384,1,unclear,yes
+V2-20,RCE_post_snippet_219/c1d642c077bed7fc,3,erroneous rejection,
+V2-21,RCE_csn_snippet_53/80e581d90a077bfb,1,erroneous rejection,
+V2-22,RCE_post_snippet_219/536017660632aded,1,erroneous rejection,
+V2-23,RCE_post_snippet_219/94a36a1eac52f642,1,true fault,no
+V2-24,RCE_csn_snippet_82/5db26df064332890,1,erroneous rejection,
+V2-25,RCE_post_snippet_219/9363e1c09ba65f7e,1,erroneous rejection,
+V2-26,RCE_post_snippet_219/aa126a774ecd85b8,1,true fault,no
+V2-27,RCE_post_snippet_219/b2e7661d8c42e128,1,true fault,no
+V2-28,RCE_csn_snippet_82/1b5b36b7cd6d899b,1,erroneous rejection,
+V2-29,RCE_csn_snippet_82/ce59f51f059ac76f,1,erroneous rejection,
+V2-30,RCE_post_snippet_219/716d3ac7b2c9c488,1,true fault,no

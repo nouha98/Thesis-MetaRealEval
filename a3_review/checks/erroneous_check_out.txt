@@ -1,0 +1,178 @@
+== V1-1 RCE_post_snippet_312/0c895eba28f892af (qwen38-27b)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-2 RCE_post_snippet_219/f76ea9c09b05251e (gemma4-31b-it)
+   probe: missing averages: ['avg input 15'] | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_6: KeyError 'avg_total_tokens'
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_input_tokens' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-3 RCE_csn_snippet_53/78f1534a7b6dc8ba (qwen38-27b)
+   probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   test_h_6: assert: assert result == [True, False]
+   test_h_8: assert: assert vals[0] is True
+   test_h_10: assert: assert bits(1) == [True, False]
+== V1-4 RCE_post_snippet_312/9170ea97a67e5c04 (qwen38-27b)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-7 RCE_post_snippet_219/5cb4a25c85432eeb (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_6: KeyError 'avg_total_tokens'
+   test_h_7: assert: assert stats.get('avg_execution_time', 0.0) == execution_time
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_input_tokens' in stats
+   test_h_10: assert: assert 'avg_execution_time' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-8 RCE_post_snippet_219/74c84152f2bb8d15 (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_6: KeyError 'avg_total_tokens'
+   test_h_7: assert: assert stats.get('avg_execution_time', 0.0) == execution_time
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_input_tokens' in stats
+   test_h_10: assert: assert 'avg_execution_time' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-9 RCE_post_snippet_312/9ca2d69eaa41c2fe (qwen38-27b)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-11 RCE_post_snippet_312/9bc612851a003450 (gemma4-31b-it)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-13 RCE_post_snippet_219/5cc29df57188174e (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_6: KeyError 'avg_total_tokens'
+   test_h_9: assert: assert 'avg_total_tokens' in stats
+== V1-16 RCE_post_snippet_219/81c99383191b0a70 (gemma4-31b-it)
+   probe: missing averages: ['avg input 15'] | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_6: KeyError 'avg_total_tokens'
+   test_h_7: assert: assert stats.get('avg_execution_time', 0.0) == execution_time
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_input_tokens' in stats
+   test_h_10: assert: assert 'avg_execution_time' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-17 RCE_post_snippet_219/1ec73a5e3b368737 (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_turns' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-18 RCE_post_snippet_312/4b74ca0cc3b44387 (gemma4-31b-it)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-19 RCE_csn_snippet_82/62649bdd74f2058e (qwen36-35b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: assert: assert result[0] == "world"
+   test_h_6: assert: assert result == ("world", 6, 11, 1)
+   test_h_8: assert: assert result[0] == "abc"
+   test_h_9: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_10: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_11: assert: assert result[0] == "word"
+   test_h_12: IndexError string index out of range
+== V1-21 RCE_post_snippet_312/a9b3e0ab72f66875 (gemma4-31b-it)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-22 RCE_post_snippet_312/678a8a72acbc61a1 (gemma4-31b-it)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V1-25 RCE_post_snippet_219/91d989841d2a6507 (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_turns' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-26 RCE_post_snippet_219/9363e1c09ba65f7e (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_8: KeyError 'avg_turns'
+   test_h_9: assert: assert 'avg_turns' in stats
+   test_h_11: KeyError 'avg_turns'
+== V1-29 RCE_csn_snippet_82/38fda2b165167391 (qwen36-35b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: assert: assert result[0] == "world"
+   test_h_6: assert: assert result == ("world", 6, 11, 1)
+   test_h_8: assert: assert result[0] == "abc"
+   test_h_9: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_10: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_11: assert: assert result[0] == "word"
+   test_h_12: IndexError string index out of range
+== V1-30 RCE_post_snippet_312/695f31b7d3764f47 (qwen36-35b)
+   probe: ids: [2, 1] | both-token note first: True | non-match dropped: True
+   test_h_5: KeyError '_score'
+== V2-3 RCE_csn_snippet_53/78f1534a7b6dc8ba (qwen38-27b)
+   probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   test_h_6: assert: assert result == [True, False]
+   test_h_8: assert: assert out[0] == True
+   test_h_10: assert: assert module_0.Bits(2)(1) == [True, False]
+== V2-5 RCE_post_snippet_219/5cb4a25c85432eeb (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_9: KeyError 'avg_turns'
+== V2-6 RCE_post_snippet_219/81c99383191b0a70 (gemma4-31b-it)
+   probe: missing averages: ['avg input 15'] | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_9: KeyError 'avg_turns'
+== V2-8 RCE_post_snippet_219/673899de5967b522 (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_8: KeyError 'total_execution_time'
+   test_h_9: KeyError 'avg_turns'
+== V2-11 RCE_post_snippet_219/8a1213cf539dd6ed (gemma4-31b-it)
+   probe: missing averages: ['avg input 15'] | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_8: KeyError 'total_execution_time'
+   test_h_9: KeyError 'avg_turns'
+== V2-13 RCE_csn_snippet_82/62649bdd74f2058e (qwen36-35b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_6: ValueError not enough values to unpack (expected 4, got 3)
+== V2-14 RCE_post_snippet_219/b6237fb6e4861ac8 (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_8: KeyError 'total_execution_time'
+== V2-16 RCE_post_snippet_219/9e654c1e2ef71207 (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_8: KeyError 'total_execution_time'
+== V2-17 RCE_post_snippet_219/9e69cc025f6ea714 (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_8: KeyError 'total_execution_time'
+   test_h_9: KeyError 'avg_turns'
+== V2-20 RCE_post_snippet_219/c1d642c077bed7fc (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_8: KeyError 'total_execution_time'
+== V2-21 RCE_csn_snippet_53/80e581d90a077bfb (qwen38-27b)
+   probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   test_h_6: assert: assert result == [True, False]
+   test_h_8: assert: assert out[0] == True
+   test_h_10: assert: assert module_0.Bits(2)(1) == [True, False]
+== V2-22 RCE_post_snippet_219/536017660632aded (qwen36-35b)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_8: KeyError 'total_execution_time'
+   test_h_9: KeyError 'avg_turns'
+== V2-24 RCE_csn_snippet_82/5db26df064332890 (qwen38-27b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_6: ValueError not enough values to unpack (expected 4, got 3)
+== V2-25 RCE_post_snippet_219/9363e1c09ba65f7e (gemma4-31b-it)
+   probe: missing averages: none | after reset nonzero: none
+   test_h_5: KeyError 'avg_turns'
+   test_h_7: KeyError 'avg_turns'
+   test_h_8: KeyError 'total_execution_time'
+   test_h_9: KeyError 'avg_turns'
+== V2-28 RCE_csn_snippet_82/1b5b36b7cd6d899b (qwen38-27b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_6: ValueError not enough values to unpack (expected 4, got 3)
+== V2-29 RCE_csn_snippet_82/ce59f51f059ac76f (qwen38-27b)
+   probe: outputs: ['world', 'bar', 'abc'] | subword ok: True
+   test_h_5: ValueError not enough values to unpack (expected 4, got 3)
+   test_h_6: ValueError not enough values to unpack (expected 4, got 3)

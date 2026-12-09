@@ -1,0 +1,129 @@
+== V1-5 RCE_post_snippet_312/c002abc2ea1d7f8f (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError '_score'
+              fixed: FAIL KeyError '_score'
+   test_h_6   orig: FAIL assert line: assert len(results) == 1
+              fixed: PASS
+== V1-10 RCE_post_snippet_219/05a19ea7f329cc3d (gemma4-31b-it)  (fix applied: True)
+   test_h_6   orig: FAIL KeyError 'avg_total_tokens'
+              fixed: FAIL KeyError 'avg_total_tokens'
+   test_h_9   orig: FAIL assert line: assert 'avg_input_tokens' in stats
+              fixed: FAIL assert line: assert 'avg_input_tokens' in stats
+== V1-12 RCE_post_snippet_312/9b323b63683df426 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError '_score'
+              fixed: FAIL KeyError '_score'
+   test_h_6   orig: FAIL assert line: assert len(results) == 1
+              fixed: PASS
+== V1-15 RCE_post_snippet_219/ba9d148706e2c53a (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_6   orig: FAIL assert line: assert stats['avg_total_tokens'] == 30
+              fixed: PASS
+   test_h_8   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_9   orig: FAIL assert line: assert 'avg_turns' in stats
+              fixed: FAIL assert line: assert 'avg_turns' in stats
+   test_h_11  orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V1-20 RCE_post_snippet_312/3850d877ced9679d (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError '_score'
+              fixed: FAIL KeyError '_score'
+   test_h_6   orig: FAIL assert line: assert len(results) == 1
+              fixed: PASS
+== V1-23 RCE_post_snippet_219/b2e7661d8c42e128 (qwen36-35b)  (fix applied: True)
+   test_h_6   orig: FAIL KeyError 'avg_total_tokens'
+              fixed: FAIL KeyError 'avg_total_tokens'
+   test_h_9   orig: FAIL assert line: assert 'avg_input_tokens' in stats
+              fixed: FAIL assert line: assert 'avg_input_tokens' in stats
+== V1-24 RCE_post_snippet_219/aa126a774ecd85b8 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_6   orig: FAIL KeyError 'avg_total_tokens'
+              fixed: FAIL KeyError 'avg_total_tokens'
+   test_h_7   orig: FAIL assert line: assert stats.get('avg_execution_time', 0.0) == execution_time
+              fixed: FAIL assert line: assert stats.get('avg_execution_time', 0.0) == execution_time
+   test_h_8   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_9   orig: FAIL assert line: assert 'avg_input_tokens' in stats
+              fixed: FAIL assert line: assert 'avg_input_tokens' in stats
+   test_h_10  orig: FAIL assert line: assert 'avg_execution_time' in stats
+              fixed: FAIL assert line: assert 'avg_execution_time' in stats
+   test_h_11  orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V1-28 RCE_post_snippet_312/1580c3bec1f5bcf9 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError '_score'
+              fixed: FAIL KeyError '_score'
+   test_h_6   orig: FAIL assert line: assert len(results) == 1
+              fixed: PASS
+== V2-1 RCE_post_snippet_312/11d02e14d7e9ea67 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL assert line: assert len(result) == 1
+              fixed: PASS
+   test_h_6   orig: FAIL assert line: assert all("apple" in tokens for tokens in note_tokens)
+              fixed: PASS
+== V2-2 RCE_post_snippet_219/f3f85b29310634ca (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V2-7 RCE_post_snippet_219/05a19ea7f329cc3d (gemma4-31b-it)  (fix applied: True)
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+== V2-10 RCE_post_snippet_219/ba9d148706e2c53a (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V2-12 RCE_post_snippet_219/27a5f1fa1ec50083 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V2-15 RCE_post_snippet_219/af29b20a1bd840e6 (gemma4-31b-it)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V2-19 RCE_post_snippet_312/254808f38778c384 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL assert line: assert len(result) == 1
+              fixed: PASS
+   test_h_6   orig: FAIL assert line: assert all("apple" in tokens for tokens in note_tokens)
+              fixed: PASS
+== V2-23 RCE_post_snippet_219/94a36a1eac52f642 (gemma4-31b-it)  (fix applied: True)
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+== V2-26 RCE_post_snippet_219/aa126a774ecd85b8 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+== V2-27 RCE_post_snippet_219/b2e7661d8c42e128 (qwen36-35b)  (fix applied: True)
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+== V2-30 RCE_post_snippet_219/716d3ac7b2c9c488 (qwen36-35b)  (fix applied: True)
+   test_h_5   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_7   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'
+   test_h_8   orig: FAIL KeyError 'total_execution_time'
+              fixed: FAIL KeyError 'total_execution_time'
+   test_h_9   orig: FAIL KeyError 'avg_turns'
+              fixed: FAIL KeyError 'avg_turns'

@@ -1149,4 +1149,21 @@ Kept valid after a closer look:
   qwen36 is first under every arm. gemma and qwen38 swap places, with gaps of 0.004–0.018. Leave-own-model-out changes only qwen36 v1 (0.222 → 0.229). The private-rename control flagged no A3 test.
 - *Environment tags:* csn_220 (datetime) and post_295 (random). The single absolute-path literal (post_155 `"a:\tbc"`) is a false positive of the pattern (colon + tab).
 
-**Still open:** run `a3_detection_sheet.py` on freia, judge the gain groups, and add the documented count to the thesis.
+**Detection review (post hoc, 2026-12-09).** `a3_detection_sheet.py` was run on freia, and `results_tier2_ext/a3/detection_review/` was copied locally. It covers 29 groups: the union of the v1 and v2 gains. Procedure as before: an AI first pass (`first_pass_reasons.md`), checked by the researcher (single rater).
+- *Verdicts:* the 4 borderline *documented* groups were adopted:
+  - D-6, csn_162: the first comment line is lost;
+  - D-21, post_132: the export ignores `horizontal_offset`;
+  - D-24, post_227: `get_preview(max_length=50)` returns 100 characters;
+  - D-26, post_249: `to_dict` key `contents` breaks the `from_dict`/`to_dict` round trip (the post_64 reading of 10.4).
+
+  post_42 (D-28, D-29: a blank line before the first section) is *unclear*.
+- **Final:** v1 22 documented / 3 undocumented / 2 unclear of 27; v2 20 / 4 / 2 of 26.
+  - The documented groups lie on 10 tasks; csn_82 contributes 7 (v1) and 6 (v2).
+  - Counting documented gains only, P + A2 + A3 detects 172 (v1) and 170 (v2) of 201, against 150 for P + A2.
+  - Undocumented: D-7 (one-line WebVTT form), D-18 (fourth tuple element), D-27 (separator length 59 vs 60), and in v2 only D-25 (49 vs 50 preview characters).
+- *The caveat above mostly did not hold:*
+  - All 4 csn_53 faults produce bits that match neither order.
+  - 7 of 8 csn_82 faults change the subword itself.
+  - 3 of 4 csn_162 faults break "list of lines" or lose comment content.
+- *Reading:* a mutant keeps the reference's names, shapes and formats, so a test that pins them misfires rarely on mutants and often on model completions. A3's documented detection on seeded faults is high, while 53–77% of its rejections of real P∧A2-passing programs are erroneous. Both are reported together.
+- post_227 (D-24) is a generator-bug task (9.9). The D-24 tests use the default `max_length`, so the switched-off parameter is not involved.

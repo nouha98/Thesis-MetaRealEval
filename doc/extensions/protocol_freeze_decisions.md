@@ -1074,3 +1074,79 @@ Whether the 62 are true faults or invalid inputs (an input outside the documente
 - qwen36 v2 is re-run with `MRE_EXCLUDE_GPU_UUIDS` set to that GPU: the job asks for more GPUs than it needs and serves on a healthy one with TP = 1 (`mre_pick_gpus`; the device used is written to `gpus_used.txt`).
 - The first attempt with the exclusion (5423317) failed after 9 min, before the server was up, and not on the GPU: the exclusion had written the chosen GPU's UUID into `CUDA_VISIBLE_DEVICES`, while vLLM reads that variable as device numbers (`int(physical_device_id)`, `platforms/interface.py`), so the engine stopped with `ValueError: invalid literal for int() with base 10: 'GPU-35971205-...'`. The exclusion now puts the device index there, sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so CUDA numbers the devices as `nvidia-smi` does, passes both variables into the container explicitly, and checks `torch.cuda.device_count()` inside the container against TP before the weights are read, so a wrong device setting stops the job in about a minute instead of nine. None of this touches the model, the prompts or the sampling.
 - `build_a3.py merge` now refuses an evaluation merge unless every configured model has a record for every cohort task, so a missing model cannot silently shrink the A3 suite.
+
+### 10.11 A3 v1 vs v2 on the evaluation cohort (review adopted 2026-12-08; report pending)
+
+**Primary review (section 10.6): verdicts adopted.** `analyze_a3.py sample` drew k = 30 programs per version (seed 20261126) from N_v1 = 193 programs (289 completions) and N_v2 = 146 programs (245 completions). The sheets and items are kept locally in `a3_review/{v1,v2}/`.
+- *Procedure (deviation, as in 9.5 and 10.8):* an AI pass proposed every verdict with one written reason (`first_pass_reasons.md`). The researcher then checked every item against the docstring. Executable probes that use only docstring-stated behaviour were run on every program, and the failing line of every failing A3 test was recorded (`a3_review/checks/`, `true_fault_check.md`, `erroneous_check.md`). Single rater.
+- *Changes:* the 6 post_312 "no filter" programs (V1-5, 12, 20, 28, V2-1, 19) went from true fault to **unclear**. The docstring ("token-based matching with relevance ranking … Returns notes sorted by relevance score") does not state that non-matching notes are dropped; the first pass wrongly said it does. Kept after the check: the csn_82 prefix programs as true fault (borderline: "the subword … that `pos` is in" is read as the whole word); csn_53 bit order and the 8 post_312 `_score` items as erroneous rejection. "Unclear" is used only where the docstring plausibly requires something the program does not do.
+- *Final verdicts:* v1 19 erroneous / 7 true fault / 4 unclear; v2 16 / 12 / 2. Lower share (unclear = true fault) v1 0.633 [0.439, 0.801], v2 0.533 [0.343, 0.717]. Upper share (unclear = erroneous) v1 0.767 [0.577, 0.901], v2 0.600 [0.406, 0.773]. Clopper–Pearson 95%, computed locally from the items; the freia report must reproduce them. The intervals overlap, so no v1-vs-v2 difference is claimed (rule of 10.6).
+- *Clustering:* the 60 sampled programs come from 4 tasks: post_219 31, post_312 14, csn_82 12, csn_53 3 (v1 12/12/5/1, v2 19/2/7/2).
+- The 12 programs drawn in both samples got the same verdict in both, because a verdict is a property of the program.
+
+**Post-hoc check (not pre-registered): does the failing test hit the fault?** For each true-fault and unclear program, only the fault was repaired (post_219: the documented `*_tokens` keys; post_312: a `score > 0` filter; csn_82: a minimal correct-subword version), and the failing A3 tests were run again. A failing test hits the fault in 2 of 7 true-fault programs in v1 (V1-15, V1-27) and in 0 of 12 in v2. All other true-fault programs fail only on undocumented key names (`avg_turns`, `total_execution_time`, `avg_input_tokens`, `avg_total_tokens`) or the reference's 4-tuple return, so they would also be rejected with the fault fixed. On the 6 unclear programs, the tests hit the filtering itself. Column `fault_hit_post_hoc` in `items.csv`; `analyze_a3.py` ignores it.
+
+**Exposure through the v2 diff.** Section 10.6 lists the changed lines of the `-U0` diff as remaining exposure. In practice, the removed lines are reference code, and the names on them (dict keys, return tuples) reach the v2 model. Admission still requires a pass on the reference. Together these explain why v2 tests on post_219 still assert reference key names.
+
+**Correction of the record (sampling temperature).** Sections 10.4 and 10.6 say that each model samples with its own profile. The code has always used temperature 0.6 for every model and every version (`build_a3.py` `complete_detailed(..., temperature=0.6)`, also written to the run manifest). v1 and v2 are therefore sampled identically, so the comparison is unaffected. The thesis states temperature 0.6.
+
+**Secondary (b) test validity: verdicts adopted (2026-12-08).** 30 targets on 20 tasks (seed 20261127); 81 v1 and 62 v2 tests. Same procedure: AI first pass, then the researcher's check (`a3_review/validity_check.md`). Two screens supported it:
+- *Execution screen:* every test run on every distinct baseline program of its task (local, ungated `full_v4/combined`; failures re-run alone). Rejections of P-passing programs were inspected; on tasks without P-passing programs, programs were grouped by the set of tests they fail.
+- *Static screen:* keys and attributes absent from the skeleton.
+
+All 143 tests pass on the reference. 10 changed from valid to over-specified:
+- post_312 filter tests T1-77, T2-138, T2-139. They reject exactly the 28 no-filter P-passing programs, including all 6 primary-review *unclear* programs, so they are changed for consistency with that verdict.
+- post_155 T1-60, T1-61: no trailing space when nothing follows the colon; 86/144 programs add it.
+- post_155 T1-21, T1-22, T2-96, T2-97, T2-98: "Whether to add space after colon" read as normalising/removing; about 14 programs read it as add-only.
+
+Kept valid after a closer look:
+- post_153 empty context (T1-29/30/31, T2-105). The 34 programs that fail them contradict "which means they're in different branches of some conditional block", most clearly for the nested case `(0,)` vs `(0, 1)`.
+- FenwickMin (no program contradicts the infinity start).
+- csn_160 SBV, which rests on the format named by the class; 116/150 programs use SRT `-->`.
+- csn_162 T1-49.
+
+**Final:** v1 53 valid / 28 over-specified, valid share 0.654 [0.540, 0.757]; v2 45 / 17, 0.726 [0.598, 0.831]; 0 invalid. The intervals overlap.
+
+**Report (`analyze_a3.py report`, freia, 2026-12-09).** The adopted `items.csv` files were copied to `results_tier2_ext/a3/eval_v{1,2}/review/` and `results_tier2_ext/a3/validity/`. The report reproduces every primary and validity number above exactly, including the estimated erroneous programs: v1 122.2 [84.6, 154.5] lower and 148.0 [111.4, 173.8] upper; v2 77.9 [50.1, 104.6] and 87.6 [59.3, 112.9]. Sampled completions: v1 30, v2 33.
+- *Generation, per model (gemma / qwen36 / qwen38):*
+
+  | | v1 | v2 |
+  |---|---|---|
+  | targets admitted (of 77) | 65 / 71 / 77 | 44 / 52 / 64 |
+  | admitted tests | 213 | 160 |
+  | coverage | 1.0 | 0.844 (65/77) |
+  | attempts | 358 | 437 |
+
+  Failed checks, v1 vs v2:
+  - reference_fails 28 vs 104;
+  - fault_not_detected 18 vs 57;
+  - no_doc_quote 82 vs 77;
+  - non_api 15 vs 16;
+  - syntax 1 vs 21;
+  - forbidden_import 1 vs 2.
+
+  Tokens: v1 1,676,793, v2 2,931,194. The reported `seconds` are summed over concurrently running targets, so they are not wall time and are not used.
+- *Secondary (a): held-out detection* (201 primary groups, cohort):
+
+  | | groups detected |
+  |---|---|
+  | P | 135 |
+  | P + A2 | 150 |
+  | P + A2 + A3 v1 | 177 |
+  | P + A2 + A3 v2 | 176 |
+
+  Beyond P + A2: v1 27 groups on 12 tasks, v2 26 on 12; 24 groups are shared. Only in v1: csn_162 08a1, 243c and csn_82 1c9a. Only in v2: csn_53 5138 and post_227 b008.
+- *Caveat on (a), stated before any further check:* 15 of v1's 27 gain groups (v2: 13 of 26) are on csn_82 (8 / 7), csn_53 (3 / 4) and csn_162 (4 / 2). The program and validity reviews found that the A3 tests on these tasks rely on details the docstring leaves open: the reference's 4-tuple, bit order, and the WebVTT comment format. A test that fixes such a detail also "detects" a fault that changes only that detail. Detection counts therefore do not show that the detected change breaks the docstring. post_227 (1–2 groups) is also one of the generator-bug tasks (9.9).
+- *Post-hoc check (not pre-registered):* `scripts/a3_detection_sheet.py` (read-only). It writes `results_tier2_ext/a3/detection_review/{sheet.md, items.csv}`: for every gain group of either version, the skeleton, the fault diff and the detecting A3 tests. Each group is then judged *documented* (a detecting test fails because a docstring-stated property breaks) / *undocumented* / *unclear*. The thesis reports (a) with this caveat, and the documented count once the verdicts are in.
+- *pass@1, original prompts (P → P+A2 → P+A2+A3 v1 / v2):*
+
+  | model | P | P+A2 | +A3 v1 | +A3 v2 |
+  |---|---|---|---|---|
+  | gemma | 0.275 | 0.200 | 0.156 | 0.169 |
+  | qwen36 | 0.356 | 0.262 | 0.222 | 0.231 |
+  | qwen38 | 0.287 | 0.182 | 0.160 | 0.164 |
+
+  qwen36 is first under every arm. gemma and qwen38 swap places, with gaps of 0.004–0.018. Leave-own-model-out changes only qwen36 v1 (0.222 → 0.229). The private-rename control flagged no A3 test.
+- *Environment tags:* csn_220 (datetime) and post_295 (random). The single absolute-path literal (post_155 `"a:\tbc"`) is a false positive of the pattern (colon + tab).
+
+**Still open:** run `a3_detection_sheet.py` on freia, judge the gain groups, and add the documented count to the thesis.

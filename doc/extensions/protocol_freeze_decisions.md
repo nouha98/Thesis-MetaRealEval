@@ -1167,3 +1167,56 @@ Kept valid after a closer look:
   - 3 of 4 csn_162 faults break "list of lines" or lose comment content.
 - *Reading:* a mutant keeps the reference's names, shapes and formats, so a test that pins them misfires rarely on mutants and often on model completions. A3's documented detection on seeded faults is high, while 53–77% of its rejections of real P∧A2-passing programs are erroneous. Both are reported together.
 - post_227 (D-24) is a generator-bug task (9.9). The D-24 tests use the default `max_length`, so the switched-off parameter is not involved.
+
+### 10.12 Post-hoc robustness plan and scope decisions (written 2026-12-09, before any of these analyses is run)
+
+Everything in this section is post hoc. Primary numbers never change. Each result is reported whether it helps the thesis or not, next to the primary number it qualifies.
+
+**A conclusion "changes"** if any of these happens:
+- an interval that excluded 0 now includes it, or the reverse;
+- a model order flips;
+- a headline count changes by more than 20%;
+- a share crosses 0.5 where the text says "more than half".
+
+**R1. Generator-bug sensitivity (9.9).**
+- *Affected unit:* the task. Of the four tasks whose contracts changed, post_227 and post_295 are in the 55-task cohort; post_112 is audit-reserved and csn_54 is a development task.
+- 9.10 (pool dependence) does not change any confirmatory number, because each run uses one pool. So there is one exclusion set, not one per bug.
+- *Analysis:* the cohort is reduced to 53 tasks. Recomputed with the unchanged code (`analyze_stage5.analyse`, `eval_heldout.aggregate`, `analyze_a3` helpers):
+  - Stage 5 under H v1 and H v1.1 (P-pass/H-fail, pass@1 drop, order);
+  - RQ4c primary (H-only groups and the task-rate interval);
+  - A3 (N_v, detection beyond P + A2).
+- Script: `scripts/robustness_checks.py` (read-only; writes `results_tier2_ext/robustness/`).
+
+**R2. A3 population composition (replaces a census).**
+- The pre-registered sample is a simple random sample of N_v, so its estimate is unbiased for N_v. The 60 sampled programs come from 4 tasks, which suggests that N_v itself is concentrated on a few tasks.
+- *Analysis:* N_v programs and completions per task (R1 script). The sampled shares then describe that population as it is.
+- A rule-based census of all 339 programs is not done. The reviews showed that most verdicts need reading the docstring, so rules would leave most cases to hand judgement.
+
+**R3. Leave-one-task-out on A3 documented detection.** The documented gain without its largest task (csn_82), with the number of tasks. Computed from `a3_review/detection/items.csv`.
+
+**R4. Verdict sensitivity.** Every adopted borderline call is recomputed under the stricter reading:
+- detection: D-6, 21, 24, 26 not documented;
+- primary: the csn_82 prefix programs as unclear (post_312 is already covered by the lower/upper share);
+- validity: the 10 changed tests at their first-pass verdict, as the lenient bound.
+
+**R5. Metrics with explicit denominators, and the 2×2 on the validity sample.**
+
+| metric | numerator / denominator |
+|---|---|
+| false rejection | estimated erroneous rejections / all programs passing P and A2 |
+| detection | documented held-out groups beyond P + A2 / 201 primary groups |
+| attribution | true-fault rejections whose failing test hits the fault / true-fault rejections |
+| validity | valid / reviewed tests |
+
+- *2×2, one table per version:* for each of the 143 reviewed tests, its validity verdict against whether it detects at least one documented held-out group (`detection/items.csv`). The number of P∧A2-passing programs it rejects is listed next to it.
+- This is the per-test evidence for the mechanism in 10.11 (pinned details cost little on mutants and much on completions). In R1 script.
+
+**R6. Blind self re-check (replaces the missing second rater).**
+- *Draw:* 20 items, seed 20261209, stratified: 8 primary programs from the 48 distinct ones, 6 validity tests, 6 detection groups.
+- *Procedure:* re-judged by the researcher no earlier than 2026-12-16, without opening the earlier verdicts. `a3_review/recheck/`; the key is kept separate.
+- *Reported:* percent agreement and Cohen's κ, as intra-rater consistency. It is not inter-rater reliability. The AI first pass is not treated as a rater; its change rate (6/60, 10/143, 0/29) is reported for transparency only.
+- If κ < 0.6, the reviews are reported as low-consistency single-rater judgements.
+
+**Scope decisions (2026-12-09).**
+- *A3 v3 (differential admission, no reference identifiers in the prompt): future work, not run.* It would be tuned on evaluation outcomes, it would need its own pre-registration and development pilot, and it would not change the conclusion. The documented-only detection (172 / 170 of 201, against 150 for P + A2) is the most any filter on the existing A3 tests could keep. It is presented only as that upper bound; a filter may keep less, because some documented detections come from over-specified tests.
+- *RQ5 (repair vs resampling): not run.* Stage 5 and its reviews give P∧H ≈ P on the completions, so grading RQ5 with H would add almost nothing beyond P. RQ5 was first in the cut order (rev. 9.3).

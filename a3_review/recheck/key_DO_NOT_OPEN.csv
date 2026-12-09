@@ -1,0 +1,21 @@
+id,stratum,source_id,adopted_verdict
+R-1,primary,V1-25,erroneous rejection
+R-2,detection,D-9,documented
+R-3,validity,T1-54,over-specified
+R-4,validity,T1-15,valid
+R-5,detection,D-4,documented
+R-6,detection,D-17,documented
+R-7,primary,V1-26,erroneous rejection
+R-8,detection,D-3,documented
+R-9,primary,V2-22,erroneous rejection
+R-10,primary,V1-30,erroneous rejection
+R-11,validity,T1-65,valid
+R-12,detection,D-14,documented
+R-13,primary,V1-6,true fault
+R-14,primary,V2-15,true fault
+R-15,primary,V2-21,erroneous rejection
+R-16,detection,D-21,documented
+R-17,validity,T1-67,over-specified
+R-18,validity,T1-62,over-specified
+R-19,validity,T2-103,over-specified
+R-20,primary,V2-29,erroneous rejection

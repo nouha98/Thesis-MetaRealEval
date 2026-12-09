@@ -1,0 +1,263 @@
+% !TEX root = ../thesis.tex
+\chapter{Evaluation}
+\label{ch:evaluation}
+
+% STATUS: not written yet. Chair structure: Experimental setup, Threats to validity, Results.
+
+\section{Experimental Setup}
+\label{sec:eval-setup}
+% Research questions and hypotheses (H0/H1 per RQ). Benchmarks and task counts (HumanEval 164;
+% RealClassEval 492 -> 375 after the gate). Models and sampling (Tier 1: temperature 0.8;
+% Tier 2: model-card settings; panels differ). Serving and output ceiling. Number of completions.
+% Statistics used (Wilcoxon, Cliff / rank-biserial, Page's L, Cochran's Q, AUC, bootstrap over
+% tasks). How results were validated (audits, recomputations). Which analyses are post hoc.
+
+\section{Threats to Validity}
+\label{sec:eval-threats}
+% Internal: harness faults found and fixed, float ties, cold-start timeouts, serving differences.
+% Construct: equivalence defined by suite-derived scenarios, reference-specific tests, lexical SBC,
+%            consensus is not ground truth, AI-drafted labels in the qualitative review.
+% External: three models, two benchmarks, panels differ between tiers, task saturation / floor.
+% Conclusion: small n in RQ3/RQ4/cross-RQ, coarse tau_b with three models, no multiple-test correction.
+
+\paragraph{Hidden tests and A3.}
+All A3 verdicts were first proposed by an AI pass and then checked by the author, who is the only rater.
+The author changed 6 of 60, 10 of 143 and 0 of 29 proposals. These change rates show how much the checking
+mattered; they are not an agreement measure. To get at least a measure of consistency, the author
+re-judges 20 randomly drawn items blind, a week after the first review, and we report agreement with the
+adopted verdicts (\pending{agreement and Cohen's $\kappa$}). This is intra-rater consistency, not
+inter-rater reliability. The program review sample covers only four tasks, so its shares describe those
+tasks. The test validity screen ran on a local copy of the stored programs and is informative only on
+tasks where some programs pass P. In v2, the diff still shows the reference's own lines, so ``no
+reference in the prompt'' does not mean that no reference names reach the model. Finally, two cohort
+tasks were built with a scenario generator that ignored parameters switched off in the contract review.
+This bug was fixed later, and we report all hidden-suite results with and without these two tasks.
+
+\section{Results}
+\label{sec:eval-results}
+
+\subsection{RQ1: LLM-Written Faults Against Traditional Mutants}
+% Tier 1 (results_tier1/analysis_summary.json), Tier 2 (results_tier2_runs/full_v5).
+
+\subsection{RQ2: Ranking Stability Under Paraphrase}
+% Control vs paraphrase, per family, reversal rates, robustness to scoring variants.
+
+\subsection{RQ3: Solution Divergence as a Failure Signal}
+
+\subsection{RQ4: Oracle Degradation and Consistency Assertions}
+
+\subsection{Cross-RQ: Does a Weak Oracle Predict an Unstable Ranking?}
+
+\subsection{Saturation and Ranking Information}
+% doc/saturation/report.md, results_saturation/
+
+\subsection{Witnesses for Equivalent Mutants}
+% results_tier2_ext/witness/full (on freia; pull before citing), decisions doc section 10.
+
+\subsection{Mutant-Fault Coupling}
+% Use the corrected run results_tier2_ext/coupling/full_v2 (decisions doc 9.9: generator bug fixed
+% 2026-12-05); report the frozen run full/ next to it as a recorded deviation. Qualitative review:
+% revised labels (rule of 9.5, 2026-12-05) next to the original AI-proposed labels; single rater.
+% Say that the failure-reason categories describe the traditional operators only; the comparison with
+% LLM mutants on the same faults is exploratory. Never cite the 32/12/5/1 split as verified.
+% Equalised PC (0.703 vs 0.683 in full/) is a mean over tasks, not over fault classes.
+
+\subsection{Hidden Test Suite}
+% Decisions doc sections 10.3-10.9: audit, H v1 (not validated), H v1.1 (post hoc), RQ4c, RQ3 with H.
+% NOT WRITTEN YET except the A3 part below.
+
+\subsubsection{A3: Tests Written by a Model}
+\label{sec:eval-a3}
+
+\Cref{tab:a3-review} shows the main A3 measure. In v1, 193 programs (289 completions) pass P and A2
+but fail at least one A3 test; in v2 there are 146 (245 completions). We reviewed 30 programs per
+version.
+
+\begin{table}[htb]
+  \centering
+  \caption{Review of programs that pass P and A2 but fail an A3 test (random sample of 30 per
+  version). err.\ = erroneous rejection, fault = true fault, uncl.\ = unclear. Lower share: unclear
+  counted as true fault; upper share: unclear counted as erroneous.
+  Intervals are Clopper--Pearson 95\%. The estimated count scales the share to $N$.}
+  \label{tab:a3-review}
+  \begin{tabular}{lrrrrll}
+    \hline
+    & $N$ & err. & fault & uncl. & lower share & upper share \\
+    \hline
+    A3 v1 & 193 & 19 & 7 & 4 & 0.63 [0.44, 0.80] & 0.77 [0.58, 0.90] \\
+    A3 v2 & 146 & 16 & 12 & 2 & 0.53 [0.34, 0.72] & 0.60 [0.41, 0.77] \\
+    \hline
+  \end{tabular}
+\end{table}
+
+In both versions, more than half of the reviewed rejections are erroneous: the program does what the
+docstring says, and the test fails on a detail the docstring does not state. Scaled to the population,
+this is roughly 122 to 148 erroneous rejections in v1 and 78 to 88 in v2. The intervals of the two
+versions overlap widely, so we do not claim that v2 rejects fewer correct programs than v1.
+
+The erroneous rejections fall into a few kinds. Most often the test requires the reference's key
+names in a returned dictionary (for example \code{avg\_turns} or \code{total\_execution\_time}) where
+the program reports the same averages under other names. Other tests require the reference's return
+shape (a 4-tuple where the docstring only asks for ``the subword''), a score field inside each returned
+note, or one particular bit order. In v1 these details match the reference implementation, which is
+in the v1 prompt, and some test comments say so directly. v2 tests no longer ask for the score field, but they still use the
+reference's key names, which the v2 model can read from the removed lines of the diff.
+
+The unclear cases are six programs of one task (\code{post\_312}) that return all notes ranked by
+relevance, including notes that match nothing. The docstring (``Search notes using token-based matching
+with relevance ranking. Returns notes sorted by relevance score.'') does not say whether those notes
+should be left out.
+
+The true faults are real. One example: the docstring of \code{update} says the token dictionary has the
+keys \code{input\_tokens}, \code{output\_tokens} and \code{total\_tokens}, and several programs read
+\code{input}, \code{output} and \code{total} instead, so every token average stays zero. Neither P nor
+A2 catches this.
+
+\paragraph{Post-hoc check: is the fault the reason for the rejection?}
+This check was not pre-registered. For each true-fault program, we repaired only the fault and ran the
+failing A3 tests again. A test that passes after the repair hits the fault, and a test that still fails
+rejects the program for another reason. A failing test hits the fault in only 2 of the 7 true-fault
+programs of v1 and in none of the 12 of v2. All other true-fault programs fail only because of key
+names or the return shape. They would still be rejected if the fault were fixed. So A3 does reject some
+programs with a real fault, but mostly for the wrong reason. On the six unclear programs, the failing
+tests do test the filtering itself.
+
+The 60 reviewed programs come from only four tasks (two of them account for 45), so these shares
+describe A3 on those tasks more than on the cohort as a whole.
+
+\paragraph{Test validity.}
+The validity sample has 30 targets on 20 tasks, with 81 admitted v1 tests and 62 v2 tests. In v1, 53
+tests are valid and 28 over-specified (valid share 0.65, 95\% interval [0.54, 0.76]). In v2, 45 are valid
+and 17 over-specified (0.73 [0.60, 0.83]). No test is invalid: every test calls the documented method with
+sensible inputs. The question was always whether it also fixes something the docstring leaves open. The
+over-specified tests mostly ask for a key or attribute name that the docstring does not give, an exact
+string format, a numeric transformation of a parameter, or one of two readings of a formatting rule. The
+intervals overlap, so v2's higher valid share is not a clear difference.
+
+Running the tests on all stored programs helped with the hard cases. For example, a test that requires
+\code{format\_target\_colon("all:")} to add no trailing space fails on 86 of 144 programs. The docstring
+says nothing about this case, so the test fixes the reference's choice. In the other direction, 34 programs
+treat two conditional contexts of different depth as mutually exclusive. They fail the tests that say
+otherwise, but the docstring rules out their reading (``which means they're in different branches of
+some conditional block''), so those tests stay valid.
+
+\paragraph{Generation.}
+\Cref{tab:a3-generation} shows how many of the 77 targets got an admitted test from each model. In v1
+every target received at least one admitted test (213 tests in total). In v2, 65 of the 77 targets did
+(coverage 0.84, 160 tests). Without the reference, the models needed more attempts and failed more
+often. Most of the difference comes from two checks: in v2, 104 of 437 attempts failed on the reference
+(28 of 358 in v1), and 57 did not detect the target fault (18 in v1). The docstring-quote check failed
+about equally often in both versions (82 and 77 attempts). v2 also used more tokens, 2.93 million against
+1.68 million, mostly because the two Qwen models wrote longer answers.
+
+\begin{table}[htb]
+  \centering
+  \caption{A3 generation per model (gemma4-31b-it, qwen36-35b, qwen38-27b): targets with an admitted
+  test (adm., of 77), attempts (att.), and tokens.}
+  \label{tab:a3-generation}
+  \begin{tabular}{lrrrrrr}
+    \hline
+    & \multicolumn{3}{c}{A3 v1} & \multicolumn{3}{c}{A3 v2} \\
+    model & adm. & att. & tokens & adm. & att. & tokens \\
+    \hline
+    gemma4 & 65 & 151 & 268,759 & 44 & 171 & 189,335 \\
+    qwen36 & 71 & 120 & 683,542 & 52 & 156 & 1,273,244 \\
+    qwen38 & 77 &  87 & 724,492 & 64 & 110 & 1,468,615 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Detection of held-out faults.}
+On the 201 held-out fault groups of the cohort, P detects 135 and P with A2 detects 150. Adding A3
+raises this to 177 with v1 and 176 with v2. So A3 detects 27 groups (v1, on 12 tasks) or 26 groups (v2,
+on 12 tasks) that neither P nor A2 detects. The two versions mostly find the same groups: 24 are shared.
+These counts only say that an A3 test fails on the faulty version, not that the fault breaks something
+the docstring states. The reviews above had shown that many A3 tests rely on undocumented details, so we
+checked all 29 groups by hand. This check was not pre-registered. For each group, we read the fault's
+diff and the A3 tests that detect it. We then judged whether at least one of these tests fails because
+the fault breaks a property the skeleton states. As in the other reviews, an AI pass proposed the
+verdicts and the author checked them. In v1, 22 of the 27 groups are documented, 3 undocumented and 2
+unclear. In v2, 20 of 26 are documented, 4 undocumented and 2 unclear. The documented groups lie on 10
+tasks, and one task (\code{csn\_82}) contributes 7 (v1) or 6 (v2) of them. Counting only documented
+groups, P with A2 and A3 detects 172 (v1) or 170 (v2) of the 201 groups, against 150 for P with A2.
+
+We had expected many undocumented detections on three tasks, because the reviews found that their A3
+tests pin details the docstring leaves open: the return tuple of \code{relevant\_part}, the bit order of
+\code{Bits} and the format of a WebVTT comment. This mostly did not happen. The tests on \code{Bits} fix
+one bit order, but the faults they catch produce bits that match neither order (for example
+\code{[False, False]} for the integer 1). The tests on \code{relevant\_part} use the reference's tuple,
+but seven of the eight faults change the subword itself. The undocumented detections come from faults
+that change only an undocumented detail: the fourth element of that tuple, the one-line form of a WebVTT
+comment, the length of a separator line, or how many characters a preview keeps. The two unclear groups
+add a blank line before the first section of a screen layout, which the docstring neither allows nor
+rules out.
+
+So A3 behaves very differently on the two kinds of programs. On seeded faults, most of its extra
+detections are real. On the models' own completions, more than half of the programs it rejects are
+correct (\cref{tab:a3-review}). The reason is simple. A faulty version is a near-copy of the reference,
+so it keeps the reference's key names, return shape and formats, and a test that pins these details
+fails on it only when the fault changes something else. A completion written by a model chooses these
+details on its own, so the same test rejects it even when it is correct.
+
+\paragraph{Pass rates.}
+On the original prompts, adding A3 lowers each model's pass@1 a little further: from 0.20 to 0.16 (v1)
+or 0.17 (v2) for gemma4-31b-it, from 0.26 to 0.22 or 0.23 for qwen36-35b, and from 0.18 to 0.16 for
+qwen38-27b. Since more than half of the reviewed A3 rejections are erroneous, this drop does not measure
+correctness. qwen36-35b stays first under every arm. gemma4-31b-it and qwen38-27b swap places between
+arms, but their gaps are between 0.004 and 0.018, too small to read anything into. Leaving out the A3
+tests a model wrote itself changes its pass@1 in only one case (qwen36-35b with v1, from 0.222 to 0.229),
+so the models' own tests do not favour their own completions.
+
+\paragraph{Other checks.}
+The private-rename control flagged no A3 test. Two cohort tasks have a reference that uses the clock or
+randomness (\code{datetime} on csn\_220, \code{random} on post\_295). The only absolute-path literal the
+script reports (\code{"a:\textbackslash tbc"} on post\_155) is a false positive: it is a colon followed
+by a tab, not a Windows path.
+
+\paragraph{Summary.}
+\Cref{tab:a3-summary} puts the four A3 measures side by side, each with its denominator. They answer
+different questions and must not be mixed: the first is about correct programs, the second about seeded
+faults, the third about real faults in completions, and the fourth about the tests themselves.
+
+\begin{table}[htb]
+  \centering
+  \caption{The four A3 measures and their denominators. All values except false rejection count
+  reviewed or listed items directly; false rejection scales the reviewed share to the population.}
+  \label{tab:a3-summary}
+  \begin{tabular}{p{1.9cm}p{5.4cm}p{1.6cm}p{1.6cm}}
+    \hline
+    measure & what is counted, out of what & A3 v1 & A3 v2 \\
+    \hline
+    false rejection & estimated erroneous rejections, out of all programs passing P and A2
+      & \pending{v1} & \pending{v2} \\
+    detection & held-out fault groups detected by P, A2 and A3 (documented only), out of 201;
+      P and A2 alone: 150
+      & 172 & 170 \\
+    attribution & true-fault rejections whose failing test hits the fault, out of true-fault rejections
+      & 2 / 7 & 0 / 12 \\
+    validity & valid tests, out of reviewed tests & 53 / 81 & 45 / 62 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Robustness.}
+The checks below were added after the results. They were planned in writing before they were run, and
+none of them changes a primary number.
+\begin{itemize}
+  \item \emph{Largest task.} Without csn\_82, the task that contributes the most, A3 still adds 15 (v1)
+    or 14 (v2) documented detections on 9 tasks.
+  \item \emph{Strict readings.} If every borderline verdict is read strictly, the detection gain drops to
+    18 (v1) and 17 (v2) documented groups. The upper erroneous share rises to 0.83 (v1) and 0.67 (v2) when
+    the csn\_82 prefix programs count as unclear, while the lower share stays the same (0.63 and 0.53). With
+    the validity verdicts at their first-pass values, the valid share would be 0.72 (v1) and 0.81 (v2). No
+    conclusion changes: more than half of the reviewed rejections stay erroneous, and most detection gains
+    stay documented.
+  \item \emph{Generator bug.} Two cohort tasks (post\_227, post\_295) were built with the scenario
+    generator before a bug was fixed (\cref{sec:eval-threats}). Without them, \pending{Stage 5, RQ4c and A3
+    numbers on 53 tasks, from \code{scripts/robustness\_checks.py}}.
+  \item \emph{Where the rejected programs are.} The review samples are random samples of the rejected
+    programs, so they describe that population as it is. The population itself is concentrated:
+    \pending{rejected programs per task}.
+  \item \emph{Per test.} \pending{2×2 of validity verdict against detecting a held-out fault, for the 143
+    reviewed tests}.
+\end{itemize}

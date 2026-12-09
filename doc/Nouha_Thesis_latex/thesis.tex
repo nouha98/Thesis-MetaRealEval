@@ -1,0 +1,72 @@
+% !TEX program = pdflatex
+% !BIB program = biber
+\documentclass[%
+  chapterprefix=false,%
+  twoside=false,%
+  paper=a4,%
+  thesistype=master,%
+  UKenglish,%
+]{se2thesis}
+\listfiles
+\usepackage{enumitem}
+\usepackage[ngerman,main=UKenglish]{babel}
+\usepackage[%
+  csquotes=true,%
+  booktabs=true,%
+  siunitx=true,%
+  minted=false,%
+  selnolig=true,%
+  widowcontrol=false,%
+  microtype=true,%
+  biblatex=numeric,%
+  cleveref=true,%
+]{se2packages}
+
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{array}
+
+% Working title (taken from the research proposal; change if the final title differs).
+\author{Nouha Karoui}
+\title{Bridging the ``Evaluation Trust'' Gap: Quantifying Prompt Sensitivity and Test Adequacy in Benchmarks for Code LLMs}
+\degreeprogramme{Computer Science}
+\matrnumber{XXXXXX} % TODO: matriculation number
+\supervisor{Prof.\,Dr.~Gordon Fraser}
+\department{Faculty of Computer Science and Mathematics}
+\institute{Chair of Software Engineering II}
+\location{Passau}
+
+\usepackage[capitalise]{cleveref}
+\Crefname{resq}{Research Question}{Research Questions}
+\addbibresource{thesis_references.bib}
+
+% Small helpers used in the chapters
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\taub}{\ensuremath{\tau_b}}
+% Visible marker for numbers that still come from a pending run; must be gone before submission
+\newcommand{\pending}[1]{\textbf{[pending: #1]}}
+
+\begin{document}
+
+\frontmatter
+
+\maketitle
+
+\tableofcontents
+
+\mainmatter
+
+% Order follows the usual structure at the chair:
+% Introduction, Background, Approach, Evaluation (setup, threats, results),
+% Discussion, Related Work, Conclusions and Future Work.
+\input{chapters/introduction}
+\input{chapters/background}
+\input{chapters/approach}
+\input{chapters/evaluation}
+\input{chapters/discussion}
+\input{chapters/related_work}
+\input{chapters/conclusion}
+
+\printbibliography
+
+\end{document}

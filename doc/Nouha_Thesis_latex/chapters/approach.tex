@@ -1,0 +1,150 @@
+% !TEX root = ../thesis.tex
+\chapter{Approach}
+\label{ch:approach}
+
+% STATUS: not written yet. Chair structure: "Description of your new tool / idea / how you
+% extended another tool". Sources: doc/Thesis_Tier1_latex, doc/Thesis_Tier2_latex (pipeline
+% sections), doc/extensions/protocol_freeze_decisions.md, src/meta_real_eval.
+
+\section{Overview of the Pipeline}
+\label{sec:approach-overview}
+% Meta-Real-Eval: two branches (faults: Stage 0 -> RQ1; prompts: paraphrases -> RQ2) that meet
+% in RQ3/RQ4. One figure. Tier 1 = HumanEval, Tier 2 = RealClassEval behind one adapter.
+
+\section{Benchmarks and Scoring}
+\label{sec:approach-benchmarks}
+% HumanEval (check() asserts, pass@1). RealClassEval: task gate (D1-D3), valid tests, graded
+% score vs pass@1, no-class completions score 0, timeouts and warm-up.
+
+\section{Stage 0: Mutants and Equivalence Filtering}
+\label{sec:approach-stage0}
+% Own AST mutator (AOR, ROR, SDL), first order, breadth-first site sampling. Equivalence:
+% Tier 1 = 500 fuzzed inputs + suite veto; Tier 2 = scenarios derived from the suite's tests.
+
+\section{RQ1: LLM-Written Faults}
+\label{sec:approach-rq1}
+% Whole function/class rewrite with one fault (LLMorpheus-style in spirit), same equivalence
+% filter, duplicates rejected, trivially killed control, statistics.
+
+\section{RQ2: Paraphrases and Ranking Stability}
+\label{sec:approach-rq2}
+% Paraphrase corpus and its gates (A: deterministic, judge, C: manual), arms (control, template,
+% LLM), tau_b per task, reversal rate, bootstrap over tasks, noise-floor control.
+
+\section{RQ3: Solution Divergence and Consensus}
+\label{sec:approach-rq3}
+% Shared inputs, pairwise divergence, consensus rule (unanimity, 80% voters), SBC (lexical
+% variant, not Ponnusamy's embedding score), calibration of tau_div (Youden, held-out half).
+
+\section{RQ4: Oracle Degradation and Consistency Assertions}
+\label{sec:approach-rq4}
+% Tier 1: remove asserts (nested levels 0/20/50/80%). Tier 2: oracle units. Augmentation with
+% consensus assertions. Eligibility, baseline check, Page's L, Spearman recovery.
+
+\section{Additional Analyses}
+\label{sec:approach-extensions}
+% Short subsections, each with its own pre-registered rules:
+% - saturation analysis (floor / ceiling / discriminating, simulation on stored results)
+% - witness search for equivalent mutants (Hypothesis, reviewed contracts)
+% - mutant-fault coupling (Petrovic RQ, Chen's probabilistic coupling)
+
+\subsection{Hidden Test Suite}
+\label{sec:approach-hidden}
+% NOT WRITTEN YET. A2 reference-grounded tests restricted by the docstring spec (R7), freeze, audit,
+% grading of the stored RQ2 completions (decisions doc 10.1-10.3, 10.5, 10.7-10.8).
+
+\subsection{A Test-Writing Agent as a Comparison Arm (A3)}
+\label{sec:approach-a3}
+
+The tests of the hidden suite~H (A2) are derived from the reference implementation. This limits which
+faults they can find: a fault that A2 does not kill on the development data stays invisible to it. We
+therefore also tried a second way to write hidden tests. A language model writes a test for one specific
+fault, and the test may only check behaviour that the class docstrings state. We call this arm A3. It is
+meant to add to A2, not to replace it: A3 only targets faults that A2 misses, so what we measure is the
+gain over A2.
+
+\paragraph{The loop.}
+A3 is a bounded generate--check--repair loop, not an agent that uses tools. It is written in plain Python
+(the standard \code{ast} module for the static checks and \code{asyncio} for parallel model calls) and
+does not use an agent framework. For one target fault, the model gets the class skeleton with its
+docstrings, the input domain from the reviewed contract, the reference implementation, and the diff
+between the reference and the faulty version. It must answer with a single pytest function
+\code{test\_a3}. Every assertion needs a comment \code{\# doc: "..."} directly above it that quotes the
+docstring words it relies on. The proposal then goes through seven checks in a fixed order:
+\begin{enumerate}
+  \item the answer contains one Python block that defines only \code{test\_a3} and compiles;
+  \item only \code{pytest} and \code{math} are imported;
+  \item no private attribute (a name starting with an underscore) is used;
+  \item no implementation detail is inspected (\code{repr}, \code{vars}, \code{\_\_dict\_\_},
+        \code{\_\_class\_\_} and similar);
+  \item every assertion has a docstring quote above it;
+  \item the test passes on the reference three times in a row and once on its own;
+  \item the test fails on the target fault.
+\end{enumerate}
+If a check fails, its message goes back to the model as feedback, and the model can try again. There
+are at most three attempts per model and target. A test that passes all seven checks is admitted.
+
+Check~5 only shows that each assertion points to a docstring line. It does not show that the assertion
+follows from that line, and in the development pilot one model put the same general sentence above every
+assertion. Check~6 shows that the test is repeatable on the reference, not that it is correct: the
+reference is one possible reading of the docstring, so a test can pass on it and still demand something
+the docstring leaves open. Neither problem can be caught automatically. We measure both by human review
+(see below).
+
+\paragraph{Why A3 is not part of H.}
+Before the evaluation tasks, A3 ran as a pilot on the development tasks under a fixed inclusion rule. A3
+would only join H if, among other conditions, none of its tests rejected a development completion that
+is correct according to the docstring. This condition failed. On one task (\code{post\_24}), an admitted
+test required that a path extracted from a text is returned even if the file does not exist. Three
+completions only return paths that exist, and they failed the test. The docstring does not say whether a
+``local path'' has to exist, and the result also depends on the file system of the machine. We judged
+all three as erroneous rejections. H was therefore frozen with A2 only, and A3 is reported as a
+comparison arm.
+
+\paragraph{Two versions.}
+Version~1 (v1) is the pilot version, used unchanged. Version~2 (v2) was added and pre-registered before
+any evaluation run. It differs from v1 in one point: the model gets no direct view of how the reference
+behaves. The v2 prompt does not contain the reference implementation, and the diff has no context
+lines. The feedback is also free of values: if the test fails on the reference, the model is only told
+the exception type and the failing line of its own test, not the expected value or the pytest output.
+One exposure remains. The diff still shows the changed lines, and the removed lines are lines of the
+reference. Any name on them, such as a dictionary key or a return tuple, reaches the v2 model too.
+
+\paragraph{Targets and models.}
+Both versions get the same frozen list of targets. For each task of the evaluation cohort, the targets
+are the confirmed discovery fault groups that no A2 test kills, in a fixed order, at most three per task.
+This gives 77 targets on 37 of the 55 cohort tasks. All three models of the RQ2 panel work on every
+target, with temperature 0.6, at most 32,768 output tokens, and a seed derived from version, task, fault
+group, model and attempt. Their responses are cached separately from the RQ2 caches. Model-written code
+runs under the same execution protection as the rest of the extension stage.
+
+\paragraph{How A3 is evaluated.}
+All measures were fixed before the evaluation runs. We compare four arms on the same stored RQ2
+completions of the 55-task cohort: P (the benchmark's tests), P with A2, P with A2 and A3~v1, and P with A2
+and A3~v2. The main question is how often A3 rejects a program that is correct. For each version, we take
+the programs (distinct solutions) that pass P and A2 but fail at least one A3 test. From these we draw
+a random sample of $\min(30, N)$ programs with a fixed seed. Each sampled program is judged against
+the docstrings as \emph{true fault}, \emph{erroneous rejection} or \emph{unclear}. The verdict is about
+the program, not about the test that caught it. We report the share of erroneous rejections twice: once
+with the unclear cases counted as true faults (lower share) and once counted as erroneous (upper share),
+each with a Clopper--Pearson 95\% interval. Two secondary measures complete this. The first counts the
+held-out fault groups that A3 detects and P with A2 does not. The second rates a random sample of 30
+targets for test validity: each admitted test is rated valid, over-specified or invalid.
+
+For both reviews, the verdicts were first proposed by an AI pass with a written reason per item. The
+author then checked every item against the docstring. In the program review, we ran each program on a
+small probe that uses only what the docstring states, and we recorded the exact line where each failing
+A3 test fails. Six of the 60 proposed verdicts were changed (from true fault to unclear). In the validity
+review, we ran every test on all stored programs of its task and looked closely at each test that
+rejects a program which passes P, or which passes every other test of the task. Ten of the 143 proposed
+verdicts were changed (from valid to over-specified). The rest were adopted in both reviews. A third
+review, added after the results and not pre-registered, checks each held-out fault group that A3 detects
+and P with A2 do not. It asks whether a detecting test fails because the fault breaks a documented
+property. There is no second rater in any of the three reviews. \Cref{sec:eval-a3} gives the results.
+
+\section{Deviations from the Proposal}
+\label{sec:approach-deviations}
+% Cosmic Ray -> own mutator; LLMorpheus -> whole-function prompt; no own Pynguin run;
+% 15 (Tier 1) / 3 (Tier 2) paraphrases instead of 100; 3 models instead of 6; SBC lexical;
+% tau_b < 0.85 criterion -> paired comparison with the control; tiers not like-for-like.
+% Extension plan: RQ5 (repair vs resampling) not run; Stage 3 (site mutation) not built (decisions 10.12).

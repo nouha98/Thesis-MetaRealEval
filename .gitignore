@@ -35,3 +35,20 @@ archive/
 doc/*
 # Gate C review sheets are part of the corpus record (data/ is not tracked)
 !doc/gate_c/
+# Thesis sources are versioned; build output and the template (another student's proposal) are not
+!doc/Nouha_Thesis_latex/
+doc/Nouha_Thesis_latex/proposal.*
+doc/Nouha_Thesis_latex/references.bib
+doc/Nouha_Thesis_latex/*.pdf
+doc/Nouha_Thesis_latex/*.aux
+doc/Nouha_Thesis_latex/*.bbl
+doc/Nouha_Thesis_latex/*.bcf
+doc/Nouha_Thesis_latex/*.blg
+doc/Nouha_Thesis_latex/*.fdb_latexmk
+doc/Nouha_Thesis_latex/*.fls
+doc/Nouha_Thesis_latex/*.log
+doc/Nouha_Thesis_latex/*.run.xml
+doc/Nouha_Thesis_latex/*.synctex.gz
+doc/Nouha_Thesis_latex/*.toc
+doc/Nouha_Thesis_latex/*.thm
+doc/Nouha_Thesis_latex/*.out

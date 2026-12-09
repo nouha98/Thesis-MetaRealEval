@@ -1,0 +1,81 @@
+% !TEX root = ../thesis.tex
+\chapter{Discussion}
+\label{ch:discussion}
+
+% STATUS: not written yet. Chair structure: "What do the results imply? What can we learn
+% from that?" (parts may move into the Results section).
+
+\section{Answers to the Research Questions}
+% One short answer per RQ, with n and the H0 decision, no new numbers.
+
+\section{Mutant--Fault Coupling}
+% Write after the corrected coupling run (decisions doc 9.9). Points to cover, all checked 2026-12-05:
+% - Why our result differs from Wang et al. (Java, 851 human bugs): their mutants are made at the
+%   known bug location, one shared test is enough for "coupled", their main comparison does not
+%   match mutant numbers, and their best models are much larger. Our faults are model-written Python
+%   faults, neither mutant source knows the fault location, the primary measure is strict (every
+%   killing test must fail on the fault) and corrected for chance. Their same-count check (11,397
+%   mutants each) still favours LLMs (89.2% vs Major 68.8%), so mutant numbers alone do not explain it.
+% - Why matched numbers matter: the max pc and coverage over a set of goals grow with the size of
+%   the set; operators had more goals than LLM mutants (284 vs 201 in full/), so unequalised rates
+%   and nearest-mutant comparisons favour operators. Report them as descriptive only.
+% - Why the first classification was limited: AI-proposed labels adopted by one rater, no second
+%   rater, and a guide that did not say how to treat a fault with several changes. Give the rule of
+%   9.5 (2026-12-05), the original and revised distributions, and say the categories describe the
+%   traditional operators only.
+% - The generator bug (9.9): what it was, how it was fixed and tested, which tasks it touched, and
+%   how the numbers changed between full/ and full_v2/.
+% - Generated test pools depend on the loaded source files (Hypothesis constant collection,
+%   decisions doc 9.10): results of one run are consistent, but pools are not reproducible across
+%   scripts; the first review sheet showed scenarios from another pool. State as a limitation.
+% - No equivalence claim: a non-significant difference with a CI around zero is not evidence that the
+%   two sources are equally coupled; no equivalence margin was set in advance.
+
+\section{Stronger Tests Do Not Make a More Reliable Benchmark}
+\label{sec:disc-hidden}
+
+We tried two ways to strengthen the benchmark's tests: the hidden suite H, built from the reference
+under rules derived from the docstrings (A2), and tests written by a model for single faults (A3). Both
+look useful when they are judged on seeded faults. H detects 15 of the 201 held-out fault groups that the
+benchmark's own tests (P) miss (10 with the corrected H v1.1), and A3 raises the number of detected
+groups from 150 to 177 (v1) or 176 (v2), of which 172 and 170 break a documented property. On the models'
+own completions the picture is different. In the reviewed samples of completions that pass P but fail H,
+we found no true fault, neither with H v1 nor with H v1.1. Of the programs that pass P and A2 but fail A3, more than half are correct
+(between 0.53 and 0.77 of the reviewed programs, depending on version and on how the unclear cases are
+counted). Even where A3 rejects a program with a real fault, its failing test usually fails for another
+reason: in 2 of 7 cases in v1 and in none of 12 in v2 does the failing test hit the fault itself. So
+stronger tests did not give a more reliable benchmark. They detected more seeded faults, and they also
+rejected correct programs.
+
+The reason lies in how the two kinds of programs differ from the reference. A seeded fault is a
+near-copy of the reference: it keeps the reference's key names, return shapes and output formats and
+changes one detail. A test that pins those details therefore costs almost nothing on seeded faults,
+because the faulty version shares them, and it fails only when the fault changes something else. A
+completion written by a model chooses these details on its own. It may name a dictionary key
+\code{average\_turns} instead of \code{avg\_turns}, return the subword as a string instead of a tuple, or
+order bits the other way. The same test then rejects it, even though the docstring allows all of these
+choices. Judging a test suite only by the seeded faults it kills overstates how well it separates correct
+from incorrect programs.
+
+This has a direct consequence for test generation. A generated test is usually admitted when it passes
+on the reference, and A3 adds a check that each assertion quotes the docstring. Neither check is enough.
+Passing on the reference shows that the test agrees with one possible implementation, not that it
+follows from the specification. In our data the quote check was met by assertions that the quoted
+words do not support. A test suite meant to judge other implementations needs its assertions checked
+against the specification itself. In our study, only human review did that.
+
+A natural next step is \emph{differential admission}: admit a generated test only if it also passes on
+other implementations that meet the docstring, so that tests which pin reference details are filtered
+out. We did not build it, because it would have been tuned on our evaluation results. The numbers above
+give its upper limit for the existing A3 tests. Filtering can only remove tests, so a filtered A3 could
+at most keep the documented detections, 172 (v1) or 170 (v2) of the 201 groups against 150 for P with
+A2. It may keep fewer, because some documented detections come from tests that also pin undocumented
+details.
+
+\section{What the Results Imply for Benchmark Design and Use}
+% Report the noise floor next to any ranking claim; report how many tasks are usable;
+% oracle strength is bounded by the specification; consensus from the evaluated models is not an oracle.
+% Hidden tests: see sec:disc-hidden (judge oracles on real completions, not only on seeded faults).
+
+\section{Lessons Learned}
+% Harness audits changed numbers (no-class scores, cold starts, float ties); what would be done differently.

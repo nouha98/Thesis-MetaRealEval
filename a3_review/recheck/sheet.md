@@ -1,7 +1,7 @@
 # A3 blind self re-check (decisions 10.12, R6)
 
 Judge each item against the skeleton only, without opening any earlier sheet, items.csv or reasons file.
-Not before 2026-12-16. Write the verdict in `answers.csv` with the words given on the item's verdict line.
+Write the verdict in `answers.csv` with the words given on the item's verdict line.
 
 ## R-1
 

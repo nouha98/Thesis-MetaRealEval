@@ -1220,3 +1220,89 @@ Everything in this section is post hoc. Primary numbers never change. Each resul
 **Scope decisions (2026-12-09).**
 - *A3 v3 (differential admission, no reference identifiers in the prompt): future work, not run.* It would be tuned on evaluation outcomes, it would need its own pre-registration and development pilot, and it would not change the conclusion. The documented-only detection (172 / 170 of 201, against 150 for P + A2) is the most any filter on the existing A3 tests could keep. It is presented only as that upper bound; a filter may keep less, because some documented detections come from over-specified tests.
 - *RQ5 (repair vs resampling): not run.* Stage 5 and its reviews give P∧H ≈ P on the completions, so grading RQ5 with H would add almost nothing beyond P. RQ5 was first in the cut order (rev. 9.3).
+
+**Results (2026-12-09).** `robustness_checks.py` ran on freia; R3 and R4 were computed locally. **By the criteria above, no conclusion changes.**
+- *R1, generator bug (53 tasks).*
+  - Stage 5: post_227 and post_295 have no P-passing completion. P-pass/H-fail stays at 778 (H v1) and 62 (H v1.1), the orders are unchanged, and the pass@1 drops change by at most 0.004 (e.g. qwen38 under H v1: 0.109 [0.034, 0.200] instead of 0.105).
+  - RQ4c: H-only stays at 15 (v1) and 10 (v1.1), now of 193 groups on 49 tasks; the task-rate intervals stay above 0: 0.077 [0.036, 0.127] and 0.048 [0.017, 0.090].
+  - A3: N_v is unchanged (193 / 146); no rejected program lies on these tasks. The gain is v1 26 (21 documented, 11 tasks), v2 24 (19 documented).
+- *R2, A3 population.* All rejected programs lie on 5 tasks:
+
+  | task | v1 | v2 |
+  |---|---|---|
+  | post_312 | 78 | 28 |
+  | post_219 | 58 | 61 |
+  | csn_82 | 47 | 47 |
+  | csn_53 | 9 | 9 |
+  | csn_142 | 1 | 1 |
+
+  The top 3 tasks hold 95% (v1) and 93% (v2). The 4-task sample reflects the population, not the draw.
+- *R3, without csn_82:* documented gain 15 (v1) / 14 (v2) on 9 tasks.
+- *R4, strict readings:*
+  - detection documented: 18 / 17;
+  - primary upper share 0.833 [0.653, 0.944] / 0.667 [0.472, 0.827]; lower unchanged at 0.633 / 0.533;
+  - validity, lenient bound: 0.716 / 0.806.
+- *R5, denominators.* Programs passing P and A2: 531 (1,596 completions).
+  - A3 rejects 193 (0.363) in v1 and 146 (0.275) in v2.
+  - Estimated erroneous / 531: v1 0.230 [0.159, 0.291] to 0.279 [0.210, 0.327]; v2 0.147 [0.094, 0.197] to 0.165 [0.112, 0.213].
+- *R5, 2×2 (143 reviewed tests):*
+
+  | | v1 valid | v1 over-spec. | v2 valid | v2 over-spec. |
+  |---|---|---|---|---|
+  | tests | 53 | 28 | 45 | 17 |
+  | detect a held-out group | 43 | 25 | 45 | 14 |
+  | reject a P∧A2-passing program | 0 | 4 | 0 | 3 |
+
+  Every reviewed test that rejects a P∧A2-passing program is over-specified. Over-specified tests detect held-out faults about as often as valid ones. This is the per-test evidence for the mechanism in 10.11.
+- *R6, blind re-check (2026-12-10; deviation from the plan).* R6 planned a self re-check no earlier than 2026-12-16. On 2026-12-10 the researcher instead gave the sealed sheet (`a3_review/recheck/sheet.md`, 20 items, seed 20261209) to **a second person who had not taken part in the reviews**. They saw no earlier verdict. This is **inter-rater** agreement, which is stronger than the planned intra-rater check, and the one-week delay (a memory argument) no longer applies. The key was not opened before the answers were in; it was opened by `self_recheck.py score`.
+  - *Result:* agreement **19/20 = 95%** (exact 95% interval 75.1%–99.9%); Cohen's κ **0.93**, pooled over the three label sets (so only indicative; the marginals are skewed). By stratum: primary programs 8/8, detection groups 6/6, validity tests 5/6.
+  - *The disagreement:* R-4 = T1-15 (csn_220 `RateLimitsInfo`). The test calls `from_dict({'remaining': 5, 'limit': 10, 'interval': 1.0})` (keys the skeleton does not name) and asserts `isinstance(str(info), str)`. The researcher's verdict was *valid* (the assertion follows from "Get rate limit information as text"), the second person's *over-specified* (the input assumes a schema). The execution screen: 1 of 114 programs fails it, none that passes P. T1-16 has the same pattern. A static screen of dict-literal keys finds only these two among the valid-rated tests.
+  - *Not changed:* the adopted verdicts stay (primary numbers do not change). Sensitivity: with T1-15 and T1-16 over-specified, the v1 valid share is 51/81 = 0.630 [0.515, 0.734] instead of 0.654 [0.540, 0.757]. v2 is unaffected. No conclusion changes.
+  - *Limits:* 20 items (9% of the 232 verdicts), mostly clear cases. Two borderline calls were in the sample (V1-6, the csn_82 prefix, and D-21); both agreed. The verdicts of the other 212 items were not re-judged. All three reviews stay single-decider reviews with a second-person check on a sample.
+
+### 10.13 Cross-model compatibility filter on the existing A3 tests (post hoc; written 2026-12-11, before any number is computed)
+
+**Why.** A proposal (2026-12-10) asked for one more attempt at a better hidden suite ("H v2"): tests tied to the docstring, more edge cases, and admission only after a test passes on several other implementations. The first two are already in A3 (the `# doc:` quote check, and v2 without the reference in the prompt), and the reviewed erroneous rejections come from undocumented names, shapes and formats, not from missing edge cases. The third is new, and it is the "differential admission" named as future work in 10.12. It is tested here once, on the existing A3 tests and outputs. Nothing is regenerated, nothing is frozen, and RQ5 stays not run (10.12).
+
+**Assumption, stated as such.** A program that passes P and A2 is treated as acceptable for filtering. This is not proof that it is correct. The primary review found real faults among such programs (true fault: v1 7, v2 12 of 30, 10.11). The filter can therefore drop a useful test, so a dropped test is never called invalid. The analysis measures **cross-model compatibility**, not validity.
+
+**This does not contradict 10.12.** The two findings are about different units and samples:
+- R5: among the 143 reviewed *tests*, no test judged valid rejected a program passing P and A2.
+- Primary review: some rejected *programs* contain a real fault. They were rejected mostly by over-specified tests: the failing test hit the fault in 2 of 7 (v1) and 0 of 12 (v2) true-fault programs (10.11).
+
+**Rule F.** A3 test t is dropped if it fails on at least one program in the pool. There is no sensitivity variant. Two separate outcome rules:
+- *for filtering:* any outcome other than `ordinary_pass` is a failure, a persisting timeout included (as in the grading of completions);
+- *for detection:* only an outcome that is neither `ordinary_pass` nor `timeout` detects a fault (10.5).
+
+**Pools.** The pool programs are the programs passing P and A2 (the R5 denominator: 531 programs, 1,596 completions). Two pools are used:
+- *Full pool:* all 531. It is used only for the cross-tab with the validity verdicts. Check: under rule F, no program passing P and A2 is still rejected.
+- *Leave-one-model-out, for each model m:* only programs with at least one completion from another model. The pool is built at completion level: m's completions never enter it through a shared program. When another model wrote the same program, m's copy is protected through that model. This is reported.
+
+**Guards. The script stops if any of these fails:**
+- *Disjoint sets:* no pool program has the same (task, group_id) as one of the 201 primary held-out fault groups. Completion groups and fault groups use the same id (`fault_groups.group_id`).
+- *Baseline reproduced:* with nothing dropped, the script reproduces 10.11/10.12:
+  - admitted tests 213 / 160;
+  - N_v 193 / 146;
+  - P + A2 150, P + A2 + A3 177 / 176;
+  - documented gain 22 / 20;
+  - 531 programs / 1,596 completions.
+
+**Reported per version and per model m (fixed denominators, identical before and after the filter):**
+
+| quantity | denominator |
+|---|---|
+| A3 tests removed | all A3 tests of the version |
+| m's completions passing P and A2 that A3 rejects, original vs filtered | all of m's completions passing P and A2 |
+| held-out groups detected beyond P + A2, original vs filtered | the same 201 primary groups |
+| documented gain groups still detected | the same documented groups (22 / 20) |
+| reviewed programs with a completion of m, still rejected or not, by adopted verdict | those reviewed programs |
+
+**Also reported, as raw counts:**
+- the same per task, for every task where a count is not zero;
+- per version, the full pool: dropped vs kept × adopted validity verdict (143 reviewed tests);
+- per pool:
+  - tests dropped only because of reviewed true-fault programs. Most pool programs are unreviewed, so this is a lower count;
+  - tests dropped only because of a timeout;
+- per model m: its originally rejected completions whose program another model also wrote.
+
+**Reading.** Descriptive and post hoc. Reported whatever it shows, with no thresholds. The primary numbers of H v1, H v1.1 and A3 do not change, and the filter is never applied to them. Script: `scripts/a3_differential_admission.py` (read-only; writes `results_tier2_ext/robustness/differential_admission.json`). Deadline: run by 2026-12-12; otherwise it is recorded here as not run.

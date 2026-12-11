@@ -42,7 +42,8 @@ groups from 150 to 177 (v1) or 176 (v2), of which 172 and 170 break a documented
 own completions the picture is different. In the reviewed samples of completions that pass P but fail H,
 we found no true fault, neither with H v1 nor with H v1.1. Of the programs that pass P and A2 but fail A3, more than half are correct
 (between 0.53 and 0.77 of the reviewed programs, depending on version and on how the unclear cases are
-counted). Even where A3 rejects a program with a real fault, its failing test usually fails for another
+counted). Scaled up, A3 wrongly rejects about a quarter (v1) or a sixth (v2) of all programs that pass P
+and A2. Even where A3 rejects a program with a real fault, its failing test usually fails for another
 reason: in 2 of 7 cases in v1 and in none of 12 in v2 does the failing test hit the fault itself. So
 stronger tests did not give a more reliable benchmark. They detected more seeded faults, and they also
 rejected correct programs.
@@ -54,8 +55,10 @@ because the faulty version shares them, and it fails only when the fault changes
 completion written by a model chooses these details on its own. It may name a dictionary key
 \code{average\_turns} instead of \code{avg\_turns}, return the subword as a string instead of a tuple, or
 order bits the other way. The same test then rejects it, even though the docstring allows all of these
-choices. Judging a test suite only by the seeded faults it kills overstates how well it separates correct
-from incorrect programs.
+choices. The reviewed A3 tests show this directly (\cref{tab:a3-pertest}). Over-specified tests detect
+seeded faults about as often as valid ones, but every reviewed test that rejected a program passing P and
+A2 was over-specified, and no valid test rejected any. Judging a test suite only by the seeded faults it
+kills overstates how well it separates correct from incorrect programs.
 
 This has a direct consequence for test generation. A generated test is usually admitted when it passes
 on the reference, and A3 adds a check that each assertion quotes the docstring. Neither check is enough.

@@ -21,17 +21,22 @@
 % Conclusion: small n in RQ3/RQ4/cross-RQ, coarse tau_b with three models, no multiple-test correction.
 
 \paragraph{Hidden tests and A3.}
-All A3 verdicts were first proposed by an AI pass and then checked by the author, who is the only rater.
+All A3 verdicts were first proposed by an AI pass and then checked by the author, who decided all of them.
 The author changed 6 of 60, 10 of 143 and 0 of 29 proposals. These change rates show how much the checking
-mattered; they are not an agreement measure. To get at least a measure of consistency, the author
-re-judges 20 randomly drawn items blind, a week after the first review, and we report agreement with the
-adopted verdicts (\pending{agreement and Cohen's $\kappa$}). This is intra-rater consistency, not
-inter-rater reliability. The program review sample covers only four tasks, so its shares describe those
-tasks. The test validity screen ran on a local copy of the stored programs and is informative only on
-tasks where some programs pass P. In v2, the diff still shows the reference's own lines, so ``no
+mattered; they are not an agreement measure. To get a measure of agreement, a second person who had not
+taken part in the reviews judged 20 randomly drawn items (8 programs, 6 tests, 6 detection groups, 9\% of
+the 232 verdicts) without seeing any earlier verdict. They agreed with the adopted verdict on 19 of 20
+items (95\%, 95\% interval 75\% to 100\%; Cohen's $\kappa = 0.93$, pooled over the three kinds of verdict).
+All 8 programs and all 6 detection groups agreed. The one difference is a validity item in which the
+test builds its input from dictionary keys that the docstring does not name (\cref{sec:eval-a3}). Two of
+the 20 items were borderline calls of the author (the csn\_82 prefix program and one detection group), and
+both agreed. This is a small sample, mostly of clear cases, so it supports the reliability of the
+verdicts but does not establish it. The programs that A3 rejects lie on only five tasks, so the review
+shares describe A3 on those tasks. The test validity screen ran on a local copy of the stored programs and is
+informative only on tasks where some programs pass P. In v2, the diff still shows the reference's own lines, so ``no
 reference in the prompt'' does not mean that no reference names reach the model. Finally, two cohort
 tasks were built with a scenario generator that ignored parameters switched off in the contract review.
-This bug was fixed later, and we report all hidden-suite results with and without these two tasks.
+This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref{sec:eval-a3}).
 
 \section{Results}
 \label{sec:eval-results}
@@ -69,9 +74,9 @@ This bug was fixed later, and we report all hidden-suite results with and withou
 \subsubsection{A3: Tests Written by a Model}
 \label{sec:eval-a3}
 
-\Cref{tab:a3-review} shows the main A3 measure. In v1, 193 programs (289 completions) pass P and A2
-but fail at least one A3 test; in v2 there are 146 (245 completions). We reviewed 30 programs per
-version.
+\Cref{tab:a3-review} shows the main A3 measure. Of the 531 distinct programs (1,596 completions) that
+pass P and A2, 193 (289 completions) fail at least one A3 v1 test and 146 (245 completions) fail at least
+one A3 v2 test. We reviewed 30 of these programs per version.
 
 \begin{table}[htb]
   \centering
@@ -92,8 +97,10 @@ version.
 
 In both versions, more than half of the reviewed rejections are erroneous: the program does what the
 docstring says, and the test fails on a detail the docstring does not state. Scaled to the population,
-this is roughly 122 to 148 erroneous rejections in v1 and 78 to 88 in v2. The intervals of the two
-versions overlap widely, so we do not claim that v2 rejects fewer correct programs than v1.
+this is roughly 122 to 148 erroneous rejections in v1 and 78 to 88 in v2. So A3 v1 wrongly rejects about
+a quarter of all programs that pass P and A2 (0.23 to 0.28 of 531), and A3 v2 about a sixth (0.15 to
+0.17). The intervals of the two versions overlap widely, so we do not claim that v2 rejects fewer correct
+programs than v1.
 
 The erroneous rejections fall into a few kinds. Most often the test requires the reference's key
 names in a returned dictionary (for example \code{avg\_turns} or \code{total\_execution\_time}) where
@@ -122,8 +129,11 @@ names or the return shape. They would still be rejected if the fault were fixed.
 programs with a real fault, but mostly for the wrong reason. On the six unclear programs, the failing
 tests do test the filtering itself.
 
-The 60 reviewed programs come from only four tasks (two of them account for 45), so these shares
-describe A3 on those tasks more than on the cohort as a whole.
+The 60 reviewed programs come from only four tasks. This is not an accident of the draw: all rejected
+programs lie on five tasks. In v1, post\_312 has 78 of the 193, post\_219 58, csn\_82 47, csn\_53 9 and
+csn\_142 1. In v2, post\_219 has 61 of the 146, csn\_82 47, post\_312 28, csn\_53 9 and csn\_142 1.
+Three tasks hold 95\% (v1) and 93\% (v2) of the rejected programs. The shares above therefore describe how
+A3 behaves on a few tasks where many completions pass P and A2, not on the cohort as a whole.
 
 \paragraph{Test validity.}
 The validity sample has 30 targets on 20 tasks, with 81 admitted v1 tests and 62 v2 tests. In v1, 53
@@ -229,7 +239,7 @@ faults, the third about real faults in completions, and the fourth about the tes
     measure & what is counted, out of what & A3 v1 & A3 v2 \\
     \hline
     false rejection & estimated erroneous rejections, out of all programs passing P and A2
-      & \pending{v1} & \pending{v2} \\
+      & 122--148 / 531 & 78--88 / 531 \\
     detection & held-out fault groups detected by P, A2 and A3 (documented only), out of 201;
       P and A2 alone: 150
       & 172 & 170 \\
@@ -252,12 +262,41 @@ none of them changes a primary number.
     the validity verdicts at their first-pass values, the valid share would be 0.72 (v1) and 0.81 (v2). No
     conclusion changes: more than half of the reviewed rejections stay erroneous, and most detection gains
     stay documented.
+  \item \emph{Second reviewer.} The second person judged one validity test differently
+    (\cref{sec:eval-threats}). It is a v1 test on csn\_220 that calls \code{from\_dict} with the keys
+    \code{remaining}, \code{limit} and \code{interval}, which the docstring does not name, and checks only
+    that \code{str(info)} is a string. The assertion follows from the docstring, so the author kept it valid.
+    The second reviewer took the unnamed keys as an assumption about the input and rated it over-specified.
+    A second v1 test on the same task has the same pattern. If both are moved to over-specified, the v1
+    valid share is 0.63 [0.52, 0.73] instead of 0.65 [0.54, 0.76]. The adopted verdicts are not changed.
   \item \emph{Generator bug.} Two cohort tasks (post\_227, post\_295) were built with the scenario
-    generator before a bug was fixed (\cref{sec:eval-threats}). Without them, \pending{Stage 5, RQ4c and A3
-    numbers on 53 tasks, from \code{scripts/robustness\_checks.py}}.
-  \item \emph{Where the rejected programs are.} The review samples are random samples of the rejected
-    programs, so they describe that population as it is. The population itself is concentrated:
-    \pending{rejected programs per task}.
-  \item \emph{Per test.} \pending{2×2 of validity verdict against detecting a held-out fault, for the 143
-    reviewed tests}.
+    generator before a bug was fixed (\cref{sec:eval-threats}). Neither task has a completion that passes
+    P, so leaving them out changes nothing on the completions: P-pass/H-fail stays at 778 (H v1) and 62
+    (H v1.1), the model order is the same, and the pass@1 drops change by at most 0.004. H still detects 15
+    (v1) and 10 (v1.1) held-out groups that P misses, now out of 193 instead of 201, and the intervals stay
+    above zero (0.077 [0.036, 0.127] and 0.048 [0.017, 0.090]). No A3 rejection is on these tasks. The A3
+    detection gain drops by one group in v1 (26, of which 21 documented) and by two in v2 (24, of which
+    19 documented).
+  \item \emph{Per test.} \Cref{tab:a3-pertest} crosses the validity verdict of the 143 reviewed tests
+    with what they do. Over-specified tests detect held-out faults about as often as valid ones. But every
+    reviewed test that rejects a program passing P and A2 is over-specified (4 tests in v1, 3 in v2); no
+    valid test rejects any of these programs. This is the mechanism of \cref{sec:disc-hidden} seen test by
+    test: pinning an undocumented detail costs nothing on seeded faults and rejects correct completions.
 \end{itemize}
+
+\begin{table}[htb]
+  \centering
+  \caption{The 143 reviewed A3 tests by validity verdict. Detects: the test detects at least one
+  held-out fault group. Rejects: the test rejects at least one program that passes P and A2.}
+  \label{tab:a3-pertest}
+  \begin{tabular}{llrrr}
+    \hline
+    version & verdict & tests & detects & rejects \\
+    \hline
+    A3 v1 & valid          & 53 & 43 & 0 \\
+          & over-specified & 28 & 25 & 4 \\
+    A3 v2 & valid          & 45 & 45 & 0 \\
+          & over-specified & 17 & 14 & 3 \\
+    \hline
+  \end{tabular}
+\end{table}

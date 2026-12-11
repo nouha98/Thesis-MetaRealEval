@@ -300,3 +300,62 @@ none of them changes a primary number.
     \hline
   \end{tabular}
 \end{table}
+
+\paragraph{Filtering with the other models' programs.}
+After the other results were known, we tried one more idea: keep an A3 test only if the programs of the
+other models that pass P and A2 also pass it. The rule and the tables were written down before any number
+was computed, but it is not part of the pre-registered A3 comparison. A test is dropped if it fails on at
+least one program of another model that passes P and A2. Each model's completions are then judged by the
+tests that remain, so a model's own completions never take part in choosing the tests that judge them. A
+completion whose program another model also wrote is protected by this rule; this affects 13 to 32 of the
+originally rejected completions per model. The rule treats a program that passes P and A2 as acceptable.
+That is an assumption, because the program review found true faults among such programs. The filter
+therefore measures how well an A3 test agrees with the other models' programs, not whether it is valid.
+The seeded-fault groups are not part of the pool, which the script checks.
+
+\Cref{tab:a3-filter} gives the result per model. The filter drops 21 to 24 of the 213 tests of v1 and 10
+to 12 of the 160 tests of v2. The rejected completions fall from 289 to 29 in v1 and from 245 to 29 in v2,
+out of 1,596 that pass P and A2. Of the 29, 28 are qwen36-35b completions on post\_312, and one is a
+qwen38-27b completion on csn\_142. In these cases no other model wrote a program that fails the same
+test, so the test is not removed. In the reviewed samples, the only programs that are still rejected are
+the unclear ones (4 in v1, 2 in v2, all by qwen36-35b). All erroneous rejections (19 in v1, 16 in v2) are
+gone, and so are all true-fault rejections (7 in v1, 12 in v2). The filter cannot tell the two apart. The
+post-hoc check above found that the failing test hit the fault in only 2 of the 7 (v1) and none of the 12
+(v2) true-fault programs, so most of what is lost here was not a detection of the fault itself.
+
+\begin{table}[htb]
+  \centering
+  \caption{Filtering the A3 tests with the other models' programs. Each model's completions are judged by
+  the tests that the programs of the other two models leave in place. Rejected: completions that pass P
+  and A2 and fail an A3 test, out of the completions of the model that pass P and A2. Documented gain:
+  held-out fault groups (of 201) that only A3 detects and that break a documented property. Each cell
+  shows the count before $\to$ after filtering.}
+  \label{tab:a3-filter}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lrrrrr}
+    \hline
+    model & passing P, A2 & \multicolumn{2}{c}{rejected} & \multicolumn{2}{c}{documented gain} \\
+          &               & v1 & v2 & v1 & v2 \\
+    \hline
+    gemma4-31b-it & 510 & 106 $\to$ 0  & 87 $\to$ 0   & 22 $\to$ 11 & 20 $\to$ 11 \\
+    qwen36-35b    & 635 & 128 $\to$ 28 & 108 $\to$ 28 & 22 $\to$ 11 & 20 $\to$ 11 \\
+    qwen38-27b    & 451 & 55 $\to$ 1   & 50 $\to$ 1   & 22 $\to$ 13 & 20 $\to$ 11 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+The price is detection. The documented gain over P with A2 falls from 22 to 11, 11 and 13 groups in
+v1 and from 20 to 11 in v2. With P, A2 and the filtered A3, 161 to 163 of the 201 groups are detected in
+v1 and 161 in v2, against 150 with P and A2 and 172 or 170 with the unfiltered tests. The loss is on three
+tasks. csn\_82 loses all its documented groups (7 in v1, 6 in v2) and csn\_53 loses 2 (v1) or 3 (v2).
+csn\_142 loses 2 in v1 in two of the three models. The other tasks keep all theirs. On csn\_82 and csn\_53,
+the tests that detect the faults are therefore also the tests that reject the other models' programs. On
+post\_219 and post\_312 the filter removes the wrong rejections without losing a detection.
+
+Two limits apply. First, if all 531 programs that pass P and A2 are used as the pool, the filter drops 24
+tests in v1 and 12 in v2. Of these, 4 (v1) and 3 (v2) were among the reviewed tests, and all of them were
+over-specified; no valid test was dropped. This is the same result as \cref{tab:a3-pertest} and adds no
+new evidence. The other 20 and 9 dropped tests were not reviewed. No test was dropped only because of a
+timeout, and none only because of programs that the review marked as true faults, but most programs of
+the pool were not reviewed. Second, this is one run on the same cohort and the same completions as the
+reviews. It shows what a filter of this kind does here. It does not show that it holds elsewhere.

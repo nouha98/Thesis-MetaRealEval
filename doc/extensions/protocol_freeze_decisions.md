@@ -1306,3 +1306,45 @@ Everything in this section is post hoc. Primary numbers never change. Each resul
 - per model m: its originally rejected completions whose program another model also wrote.
 
 **Reading.** Descriptive and post hoc. Reported whatever it shows, with no thresholds. The primary numbers of H v1, H v1.1 and A3 do not change, and the filter is never applied to them. Script: `scripts/a3_differential_admission.py` (read-only; writes `results_tier2_ext/robustness/differential_admission.json`). Deadline: run by 2026-12-12; otherwise it is recorded here as not run.
+
+**Results (freia, 2026-12-11; `results_tier2_ext/robustness/differential_admission.json`, copied locally and checked against the printed brief).** The deadline of 2026-12-12 was met.
+
+*Guards.* All passed: baseline reproduced (213 / 160 tests, N_v 193 / 146, P + A2 150, +A3 177 / 176, documented 22 / 20, 531 programs / 1,596 completions); no pool program is a held-out fault group; the full pool leaves no program rejected; 0 non-A3 test names in the grading. `robustness.json` (10.12) was checked again at the same time and reproduces every recorded number (Stage 5 778 / 62; RQ4c 15 / 10 of 193 groups; A3 gain 26 / 24; rejected programs by task; the 2×2).
+
+*Per model (leave-one-model-out; denominators fixed: 510 / 635 / 451 completions passing P and A2, 201 groups).* Each fold is judged by its own filtered suite, so the detection columns are not pooled.
+
+| | tests removed (of 213 / 160) | rejected completions, before → after | documented gain groups, before → after | all gain groups |
+|---|---|---|---|---|
+| v1 gemma4-31b-it | 24 | 106 → 0 | 22 → 11 | 27 → 15 |
+| v1 qwen36-35b | 23 | 128 → 28 | 22 → 11 | 27 → 15 |
+| v1 qwen38-27b | 21 | 55 → 1 | 22 → 13 | 27 → 17 |
+| v2 gemma4-31b-it | 12 | 87 → 0 | 20 → 11 | 26 → 16 |
+| v2 qwen36-35b | 10 | 108 → 28 | 20 → 11 | 26 → 16 |
+| v2 qwen38-27b | 11 | 50 → 1 | 20 → 11 | 26 → 16 |
+
+The rejected completions add up to the unfiltered totals (v1 289, v2 245), so the folds partition them. After the filter: v1 29 and v2 29 of 1,596. Documented detection with P + A2 + filtered A3: 161–163 (v1) and 161 (v2) of 201, against 150 for P + A2 and 172 / 170 before filtering. All gain groups: 165–167 (v1), 166 (v2).
+
+*Per task, completions rejected before → after (v1; v2 in brackets where different).*
+- csn_53: gemma 41 → 0, qwen36 18 → 0, qwen38 14 → 0.
+- csn_82: qwen36 38 → 0, qwen38 33 → 0 (gemma none).
+- post_219: 27 → 0, 32 → 0, 2 → 0 (v2: 46, 24, 2).
+- post_312: gemma 38 → 0, qwen36 40 → 28, qwen38 5 → 0 (v2: gemma 0; qwen36 28 → 28; qwen38 0).
+- csn_142: qwen38 1 → 1 (v1 and v2).
+
+Documented gain lost, per task: csn_82 all of it (7 in v1, 6 in v2, in every fold); csn_53 2 (v1) or 3 (v2) in every fold; csn_142 2 in v1 in the gemma and qwen36 folds only (v2: none); no other task loses any (csn_125, csn_162, post_132, post_165, post_219, post_227, post_249 unchanged). post_41 and post_42 have no documented gain, and their undocumented gain is unchanged. The filter costs detection on the two tasks that were most criticised in the reviews, and costs none on post_219 and post_312, where it still removes the wrong rejections.
+
+*Reviewed programs (30 per version, by the adopted verdict).*
+- v1: all 19 erroneous and all 7 true-fault programs are no longer rejected; the 4 unclear programs are still rejected (all qwen36).
+- v2: all 16 erroneous and all 12 true-fault programs are no longer rejected; the 2 unclear are still rejected (qwen36).
+- So the filter does not separate the two cases (limitation 1 above). In 10.11 the failing test hit the fault in only 2 of 7 (v1) and 0 of 12 (v2) true-fault programs, so most of what is lost here was a rejection for another reason.
+- The 4 + 2 programs still rejected are the post_312 programs without the filtering step (10.11: V1-5, 12, 20, 28, V2-1, 19). The 28 still rejected on post_312 (qwen36) match the 28 no-filter programs of the validity screen in number. Not checked program by program.
+
+*Protected through shared programs (v1 and v2 identical).* gemma 1 program (32 completions), qwen36 2 (19), qwen38 2 (13). These cannot be rejected after filtering, because another model wrote the same program. Without them, the rejections fall: v1 74 → 0, 109 → 28, 42 → 1; v2 55 → 0, 89 → 28, 37 → 1.
+
+*Full pool (all 531 programs) and the validity verdicts.* v1 drops 24 tests: 4 over-specified, 0 valid among the 81 reviewed; the other 20 dropped tests were not reviewed. v2 drops 12: 3 over-specified, 0 valid among the 62 reviewed; 9 not reviewed. This is the R5 2×2 (4 and 3 over-specified tests that reject a program passing P and A2) again, by construction, so it is a consistency check and no new evidence. Rule F catches only 4 of 28 (v1) and 3 of 17 (v2) reviewed over-specified tests, because the others are not tripped by any pool program. No test was dropped only because of a timeout; no test was dropped only because of reviewed true-fault programs (a lower count, since most pool programs are unreviewed).
+
+**Reading (descriptive, post hoc; no thresholds).**
+- *Reliability:* a filter built from the other models' programs removes almost every rejection of programs passing P and A2 (289 → 29 and 245 → 29 of 1,596). All 28 + 1 remaining rejections are on tasks where only one model wrote such programs.
+- *Effectiveness:* documented detection beyond P + A2 roughly halves, and the loss sits on csn_82, csn_53 and, in v1, csn_142.
+- *Answer to the H-v2 proposal (C):* differential admission works for the problem it targets and has a price of about half of the documented gain. It is not a free improvement, and nothing new is generated. It is one run on the same cohort and the same completions as the reviews, with the rule fixed beforehand. It shows what a filter of this kind does here, not that it generalises.
+- The upper limit of 172 / 170 in the Discussion is replaced by the measured 161–163 / 161. H v1, H v1.1 and the A3 primary numbers do not change. No H v2 is built, and RQ5 stays not run.

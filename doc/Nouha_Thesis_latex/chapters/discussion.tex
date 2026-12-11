@@ -68,12 +68,27 @@ words do not support. A test suite meant to judge other implementations needs it
 against the specification itself. In our study, only human review did that.
 
 A natural next step is \emph{differential admission}: admit a generated test only if it also passes on
-other implementations that meet the docstring, so that tests which pin reference details are filtered
-out. We did not build it, because it would have been tuned on our evaluation results. The numbers above
-give its upper limit for the existing A3 tests. Filtering can only remove tests, so a filtered A3 could
-at most keep the documented detections, 172 (v1) or 170 (v2) of the 201 groups against 150 for P with
-A2. It may keep fewer, because some documented detections come from tests that also pin undocumented
-details.
+other programs that meet the docstring, so that tests which pin reference details are filtered out. We did
+not build a new generator for it, but we tried the idea once on the existing A3 tests, after the other
+results were known. A test is dropped if it fails on at least one program of another model that passes P
+and A2, and each model's completions are then judged by the tests that remain. The rule was written down
+before the numbers were computed. Of the 1,596 completions that pass P and A2, A3 rejected 289 (v1) or
+245 (v2) before the filter and 29 after it. The price is detection. The documented gain over P with A2
+falls from 22 to between 11 and 13 groups in v1 and from 20 to 11 in v2. So P with A2 and the filtered A3
+detects 161 to 163 of the 201 groups, against 150 without A3 and 172 or 170 with the unfiltered tests.
+The loss sits on csn\_82, csn\_53 and, in v1, csn\_142: the tests that detect the faults there are also
+the tests that reject the other models' programs. On post\_219 and post\_312 the filter removes wrong
+rejections without losing a detection.
+
+The filter has limits. It treats a program that passes P and A2 as acceptable, but the review found true
+faults among such programs, so a dropped test is not necessarily over-specified. In the reviewed sample it
+removed the rejection of every erroneous program and also of every true-fault program, although most of
+the true-fault programs were rejected for a reason other than the fault. It can only remove what another
+model also does: 28 of the 29 completions that are still rejected are qwen36-35b completions on
+post\_312. Only 4 of the 24 dropped v1 tests (3 of 12 in v2) were among the reviewed tests, and they were
+over-specified; the others were not reviewed. Finally, it is one run on the same cohort and the same
+completions as the reviews. It shows that a filter of this kind trades detection for fewer wrong
+rejections here. It does not show that the benchmark gets better in general.
 
 \section{What the Results Imply for Benchmark Design and Use}
 % Report the noise floor next to any ranking claim; report how many tasks are usable;

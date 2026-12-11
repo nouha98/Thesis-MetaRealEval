@@ -141,8 +141,10 @@ verdicts were changed (from valid to over-specified). The rest were adopted in b
 review, added after the results and not pre-registered, checks each held-out fault group that A3 detects
 and P with A2 do not. It asks whether a detecting test fails because the fault breaks a documented
 property. The author decided every verdict. A second person judged a random sample of 20 of the 232
-verdicts, blind to the earlier verdicts, to check their reliability (\cref{sec:eval-threats}).
-\Cref{sec:eval-a3} gives the results.
+verdicts, blind to the earlier verdicts, to check their reliability (\cref{sec:eval-threats}). After the
+results were known, we also tried one filter that is not part of the plan: an A3 test is dropped if it
+fails on a program of another model that passes P and A2, and each model's completions are judged by the
+tests that remain. \Cref{sec:eval-a3} gives the results.
 
 \section{Deviations from the Proposal}
 \label{sec:approach-deviations}

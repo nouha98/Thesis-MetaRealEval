@@ -9,6 +9,11 @@ Two outcome rules are kept apart: for filtering, every outcome except `ordinary_
 timeout included); for detection, a timeout never counts (10.5).
 
     python scripts/a3_differential_admission.py --config config/tier2_extensions.yaml
+    python scripts/a3_differential_admission.py --config config/tier2_extensions.yaml --strict-pool
+
+--strict-pool (post-hoc sensitivity, added after review): the leave-one-model-out pool of model m leaves out every
+program that m also wrote, so an evaluated program never sits in its own pool under another model's label. It
+writes differential_admission_strict.json; the pre-registered differential_admission.json is not touched.
 """
 
 from __future__ import annotations
@@ -59,10 +64,15 @@ def a3_failures(pa2: dict, grading: dict, names: dict) -> tuple[dict, int]:
     return out, unknown
 
 
-def pool(pa2: dict, held_out_model: str | None = None) -> set:
-    """Pool programs: all, or (leave-one-model-out) those with at least one completion from another model."""
-    return {k for k, b in pa2.items()
-            if held_out_model is None or any(m["model"] != held_out_model for m in b["members"])}
+def pool(pa2: dict, held_out_model: str | None = None, strict: bool = False) -> set:
+    """Pool programs: all, or (leave-one-model-out) those with at least one completion from another model.
+    strict (post-hoc sensitivity, 10.13): only programs the held-out model did not also write, so no program
+    of the evaluated model is in its own pool under another model's label."""
+    if held_out_model is None:
+        return set(pa2)
+    if strict:
+        return {k for k, b in pa2.items() if all(m["model"] != held_out_model for m in b["members"])}
+    return {k for k, b in pa2.items() if any(m["model"] != held_out_model for m in b["members"])}
 
 
 def removed_by(failures: dict, pool_keys: set) -> set:
@@ -104,9 +114,9 @@ def removed_only_by(failures: dict, pool_keys: set, removed: set, verdicts: dict
 
 
 def fold(model: str, pa2: dict, failures: dict, a2_rows: dict, a3_rows: dict, documented: set,
-         verdicts: dict) -> dict:
+         verdicts: dict, strict: bool = False) -> dict:
     """Leave-one-model-out: filter with the other models' programs, evaluate on model's completions."""
-    pk = pool(pa2, model)
+    pk = pool(pa2, model, strict)
     removed = removed_by(failures, pk)
     rej0, rej1 = rejected(failures, set()), rejected(failures, removed)
     g0, g1 = gain(a2_rows, a3_rows, set()), gain(a2_rows, a3_rows, removed)
@@ -152,6 +162,8 @@ def main(argv=None) -> int:
     ap.add_argument("--review", type=Path, default=Path("a3_review"), help="adopted verdicts (v1, v2, validity, detection)")
     ap.add_argument("--targets", type=Path, default=ec.PROTOCOL_DIR / "a3_targets_v1.json")
     ap.add_argument("--out", type=Path, default=Path("results_tier2_ext/robustness"))
+    ap.add_argument("--strict-pool", action="store_true",
+                    help="post-hoc sensitivity: m's pool excludes programs m also wrote (separate output file)")
     args = ap.parse_args(argv)
     ec.load_ext_config(args.config)
     cohort = set(aa.read(args.targets)["cohort"])
@@ -169,7 +181,9 @@ def main(argv=None) -> int:
     if overlap:
         errors.append(f"pool and held-out fault groups share {len(overlap)} programs: {overlap[:5]}")
 
-    res = {"models": models, "pool": {"programs": len(pa2), "completions": sum(len(b["members"]) for b in pa2.values())},
+    res = {"pool_rule": "strict: programs the evaluated model also wrote are left out (post hoc)" if args.strict_pool
+           else "pre-registered: programs with at least one completion from another model",
+           "models": models, "pool": {"programs": len(pa2), "completions": sum(len(b["members"]) for b in pa2.values())},
            "held_out_groups": len(a2_rows), "versions": {}}
     for v in aa.VERSIONS:
         vdir = args.a3 / f"eval_{v}"
@@ -211,13 +225,15 @@ def main(argv=None) -> int:
             "full_pool": {"tests_removed": len(removed_full),
                           "validity_cross_tab": [{"verdict": a, "dropped": d, "tests": n} for (a, d), n in sorted(cross.items())],
                           **removed_only_by(failures, full, removed_full, verdicts)},
-            "leave_one_model_out": {m: fold(m, pa2, failures, a2_rows, a3_rows, documented, verdicts) for m in models}}
+            "leave_one_model_out": {m: fold(m, pa2, failures, a2_rows, a3_rows, documented, verdicts, args.strict_pool)
+                                    for m in models}}
     if errors:
         raise SystemExit("ERROR (guards of 10.13; no number is reported):\n  " + "\n  ".join(errors))
 
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "differential_admission.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-    brief = {**{k: res[k] for k in ("models", "pool", "held_out_groups")},
+    out = args.out / ("differential_admission_strict.json" if args.strict_pool else "differential_admission.json")
+    out.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    brief = {**{k: res[k] for k in ("pool_rule", "models", "pool", "held_out_groups")},
              "versions": {v: {**{k: x[k] for k in ("baseline", "unknown_test_names_in_grading", "full_pool")},
                               "leave_one_model_out": {m: {k: f[k] for k in f if k != "per_task"}
                                                       for m, f in x["leave_one_model_out"].items()}}

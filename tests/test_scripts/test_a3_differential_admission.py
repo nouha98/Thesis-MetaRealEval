@@ -58,6 +58,18 @@ def test_leave_one_model_out_excludes_own_completions():
     assert da.rejected(failures, da.removed_by(failures, da.pool(pa2, "a"))) == {("T", "g1")}
 
 
+def test_strict_pool_leaves_out_programs_the_model_also_wrote():
+    pa2, failures, _ = setup()
+    # g3 is written by a and b: in a's pre-registered pool (through b) but not in a's strict pool
+    assert da.pool(pa2, "a", strict=True) == {("T", "g2"), ("U", "g5")}
+    removed = da.removed_by(failures, da.pool(pa2, "a", strict=True))
+    assert removed == {("T", "t2")}                          # t3 fails only on the shared g3, so it stays
+    assert da.rejected(failures, removed) == {("T", "g1"), ("T", "g3")}
+    f = da.fold("a", pa2, failures, {}, {}, set(), {}, strict=True)
+    assert f["protected_through_shared_program"] == {"programs": 0, "completions": 0}
+    assert (f["rejected_completions_original"], f["rejected_completions_filtered"]) == (2, 2)
+
+
 def test_full_pool_rejects_nothing():
     pa2, failures, _ = setup()
     assert da.rejected(failures, da.removed_by(failures, da.pool(pa2))) == set()

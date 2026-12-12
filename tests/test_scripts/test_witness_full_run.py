@@ -144,6 +144,32 @@ def test_rq1_paired_rank_biserial():
     assert ar.rank_biserial([0.0]) is None
 
 
+def test_rq1_exclude_tasks_writes_separate_files_and_rejects_unknown_ids(tmp_path):
+    import analyze_rq1_witness as ar
+
+    def grp(source, killed):
+        return {"source": source, "outcome": "distinguished", "level": "api_visible", "domain": "valid",
+                "replay": {"confirmed": True}, "members": [{"killed": killed, "equivalence": "divergent"}]}
+
+    for task, op_killed in (("T1", True), ("T2", False)):
+        (tmp_path / task).mkdir()
+        (tmp_path / task / "witness.json").write_text(json.dumps({
+            "task": task, "gated": True, "contract": {"status": "accepted"}, "support": {"supported": True},
+            "groups": [grp("operator", op_killed), grp("llm_whole", False)]}), encoding="utf-8")
+    ar.main(["--witness", str(tmp_path)])
+    frozen = (tmp_path / "rq1_robustness.json").read_bytes()
+    ar.main(["--witness", str(tmp_path), "--exclude", "T2"])
+    assert (tmp_path / "rq1_robustness.json").read_bytes() == frozen      # the frozen output is untouched
+    full = json.loads(frozen)["populations"]["primary"]["operator"]
+    excl = json.loads((tmp_path / "rq1_robustness_excluded.json").read_text(encoding="utf-8"))
+    assert (full["killed"], full["groups"]) == (1, 2)
+    assert (excl["populations"]["primary"]["operator"]["killed"], excl["populations"]["primary"]["operator"]["groups"]) == (1, 1)
+    assert excl["excluded_tasks"] == ["T2"]
+    assert "tasks left out: T2" in (tmp_path / "rq1_robustness_excluded.md").read_text(encoding="utf-8")
+    with pytest.raises(SystemExit, match="RCE_typo"):
+        ar.main(["--witness", str(tmp_path), "--exclude", "T2", "RCE_typo"])
+
+
 def test_grade_hidden_failure_kinds():
     import grade_hidden as gh
     exc = ["exc", ["builtins.ValueError"]]

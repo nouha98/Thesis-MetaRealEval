@@ -1,6 +1,11 @@
 """RQ1 robustness under witness-based fault confirmation (plan rev. 9, Stage 2.8).
 
     python scripts/analyze_rq1_witness.py --witness results_tier2_ext/witness/dev_pilot_local
+    python scripts/analyze_rq1_witness.py --witness results_tier2_ext/witness/full --exclude RCE_post_snippet_112 RCE_post_snippet_227 RCE_post_snippet_295
+
+With --exclude (a sensitivity, decisions 9.9: tasks whose witness pools were built with the generator
+bug) the listed tasks are left out and the results go to rq1_robustness_excluded.{json,md}; the
+frozen rq1_robustness.{json,md} is not touched. An id that matches no task is an error.
 
 Reads the witness results (one witness.json per task) and reports kill rates of operator and
 whole-source LLM faults under five populations, at GROUP level (a fault group = one fault; a
@@ -115,17 +120,32 @@ def analyse(results: list[dict]) -> dict:
     return out
 
 
+def exclude_tasks(results: list[dict], exclude: list[str]) -> tuple[list[dict], list[str]]:
+    """Drop the listed tasks; stop on an id that matches no task (a typo would silently exclude nothing)."""
+    unknown = sorted(set(exclude) - {r["task"] for r in results})
+    if unknown:
+        raise SystemExit(f"--exclude: no such task in the witness results: {unknown}")
+    drop = set(exclude)
+    return [r for r in results if r["task"] not in drop], sorted(drop)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--witness", type=Path, required=True)
+    ap.add_argument("--exclude", nargs="+", default=[], metavar="TASK",
+                    help="task ids to leave out (sensitivity); writes rq1_robustness_excluded.{json,md}")
     args = ap.parse_args(argv)
     results = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.witness.glob("*/witness.json"))]
+    results, excluded = exclude_tasks(results, args.exclude)
     res = analyse(results)
     res["authoritative"] = all(r["gated"] for r in results)
     res["contracts"] = sorted({r["contract"]["status"] for r in results})
-    (args.witness / "rq1_robustness.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    res["excluded_tasks"] = excluded
+    stem = "rq1_robustness_excluded" if excluded else "rq1_robustness"
+    (args.witness / f"{stem}.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     n_tasks = len(results)
     L = ["# RQ1 robustness (witness-confirmed faults, group level)", "",
+         *([f"*Sensitivity: tasks left out: {', '.join(excluded)}.*", ""] if excluded else []),
          f"*{'authoritative' if res['authoritative'] else 'NON-AUTHORITATIVE local run'}; {n_tasks} tasks; "
          f"contracts {res['contracts']}; member kill disagreements {res['member_kill_disagreements']}. "
          f"{'Descriptive (development pilot).' if n_tasks <= 24 else 'Wilcoxon on paired per-task kill rates (LLM vs operator).'}*",
@@ -139,7 +159,7 @@ def main(argv=None) -> int:
         L.append(f"| {name} | {o['killed']}/{o['groups']} | {fr(o['kill_rate'])} | {l['killed']}/{l['groups']} | "
                  f"{fr(l['kill_rate'])} | {fr(p['gap_llm_minus_operator'])} | {p['paired_tasks']} | "
                  f"{fr(w.get('p_value'))} | {fr(w.get('rank_biserial_paired'))} |")
-    (args.witness / "rq1_robustness.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    (args.witness / f"{stem}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print("\n".join(L))
     return 0
 

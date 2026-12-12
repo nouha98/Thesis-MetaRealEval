@@ -10,6 +10,12 @@
 \section{Future Work}
 % E.g. more models, a model panel with one clearly different model, LLM-based test writing with
 % specification-first prompts, benchmarks with stronger specifications, relaxed consensus rules.
-% Differential admission for generated tests (A3 v3): admit only tests that pass on several
-% docstring-conforming implementations; upper limit 172/170 of 201 vs 150 (discussion sec:disc-hidden).
-% RQ5 (repair vs resampling) was planned but not run (decisions 10.12): P∧H ≈ P on the completions.
+% Differential admission for generated tests (A3 v3): the post-hoc filter (decisions 10.13) cut wrong
+% rejections 289 -> 29 / 245 -> 29 but kept only 161-163 / 161 documented detections (172/170 before,
+% 150 for P+A2); future work = generate without reference names + validate on implementations outside
+% the evaluation cohort.
+% RQ5 (repair vs resampling): not pursued because the H results did not give a sufficiently promising
+% basis for a confirmatory experiment (decisions 10.12); the question itself stays open.
+% Contracts (decisions 4, 9.7, threats "Contracts"): wider drafter support for the 185 unsupported tasks
+% (non-stdlib imports, dataclass fields, constructors, side effects), and an AI pre-reviewer checked
+% against independent human decisions; contracts from any source still need execution checks and audits.

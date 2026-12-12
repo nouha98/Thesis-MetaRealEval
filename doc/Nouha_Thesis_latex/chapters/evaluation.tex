@@ -20,6 +20,24 @@
 % External: three models, two benchmarks, panels differ between tiers, task saturation / floor.
 % Conclusion: small n in RQ3/RQ4/cross-RQ, coarse tau_b with three models, no multiple-test correction.
 
+\paragraph{Contracts.}
+The witness search, the hidden tests, A3 and the coupling analysis all need a reviewed input contract for
+the class. Of the 351 evaluation tasks, the drafter could build a contract for 166. The other 185 were
+unsupported: 82 import modules outside the standard library, 72 have no public method that can be
+generated, 35 are dataclasses whose fields the skeleton does not show, 27 have constructor parameters
+that cannot be generated, and 25 import modules with side effects (a task can have more than one reason).
+The review accepted 98 drafts, 49 of them only after edits, and rejected 68: abstract interfaces,
+inputs that are framework objects, docstrings without stated behaviour, and background concurrency. These
+analyses therefore cover 98 of the 351 tasks (28\%), and the hidden suite covers 75. The tasks are not a
+random sample. They are classes with standard-library inputs that can be generated and with behaviour the
+docstring states, so the results describe this subset and not the whole benchmark. The contracts were
+proposed by an AI pass and confirmed by the author alone, and six later revisions were used before the
+author had confirmed them. Contracts can also be wrong. The audit found two input domains that had to be
+revised, the scenario generator ignored parameters the review had switched off, and the review of the
+output rules for H kept type assertions that the docstring contradicts, which caused 266 of the 778
+completions that pass P but fail H v1. Each of these errors was found and handled, but others may
+remain undetected.
+
 \paragraph{Hidden tests and A3.}
 All A3 verdicts were first proposed by an AI pass and then checked by the author, who decided all of them.
 The author changed 6 of 60, 10 of 143 and 0 of 29 proposals. These change rates show how much the checking
@@ -58,6 +76,8 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 
 \subsection{Witnesses for Equivalent Mutants}
 % results_tier2_ext/witness/full (on freia; pull before citing), decisions doc section 10.
+% Generator bug (9.9): report the original RQ1 result (64 paired tasks, -0.181, p = 0.001) AND the
+% sensitivity without post_112/227/295 (rq1_robustness_excluded.md) side by side; original stays the record.
 
 \subsection{Mutant-Fault Coupling}
 % Use the corrected run results_tier2_ext/coupling/full_v2 (decisions doc 9.9: generator bug fixed
@@ -308,7 +328,8 @@ was computed, but it is not part of the pre-registered A3 comparison. A test is 
 least one program of another model that passes P and A2. Each model's completions are then judged by the
 tests that remain, so a model's own completions never take part in choosing the tests that judge them. A
 completion whose program another model also wrote is protected by this rule; this affects 13 to 32 of the
-originally rejected completions per model. The rule treats a program that passes P and A2 as acceptable.
+originally rejected completions per model. We therefore also ran the filter with a stricter pool that
+leaves out every program the evaluated model also wrote: \pending{strict-pool result, decisions 10.13}. The rule treats a program that passes P and A2 as acceptable.
 That is an assumption, because the program review found true faults among such programs. The filter
 therefore measures how well an A3 test agrees with the other models' programs, not whether it is valid.
 The seeded-fault groups are not part of the pool, which the script checks.

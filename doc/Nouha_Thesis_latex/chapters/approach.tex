@@ -151,4 +151,24 @@ tests that remain. \Cref{sec:eval-a3} gives the results.
 % Cosmic Ray -> own mutator; LLMorpheus -> whole-function prompt; no own Pynguin run;
 % 15 (Tier 1) / 3 (Tier 2) paraphrases instead of 100; 3 models instead of 6; SBC lexical;
 % tau_b < 0.85 criterion -> paired comparison with the control; tiers not like-for-like.
-% Extension plan: RQ5 (repair vs resampling) not run; Stage 3 (site mutation) not built (decisions 10.12).
+
+\paragraph{Location-based mutants (not run).}
+The extension plan included a third kind of fault: mutants written by a model at one masked expression of
+the class, as in LLMorpheus \cite{tip2025llmorpheus}. They had two purposes. They would give a controlled
+RQ1 comparison of operator mutants, whole-source LLM mutants and site mutants, and a second set of
+held-out faults for the hidden tests. This stage was optional from the start, and we did not run it,
+because the time went to the hidden tests and the checks their results needed. RQ1 therefore compares
+whole-source LLM mutants with operator mutants only, so it cannot separate where a model changes the code
+from how it changes it. The whole-source mutants are already local (about 98\% change a single method,
+with a median of two changed lines), but their locations are not matched to those of the operators.
+Held-out detection rests on the held-out half of the discovery faults only. No result in this thesis
+depends on this stage.
+
+\paragraph{Repair versus resampling (not run).}
+The plan also proposed a fifth research question: does a model that repairs its program from test
+feedback do better than one that simply samples again, when both are graded on the benchmark's tests and
+on the hidden suite H? It was planned as an optional pilot, to be run only if the hidden-suite results
+gave a reason to. We did not pursue it, because the available H results did not provide a sufficiently
+promising basis for a meaningful confirmatory experiment: in the reviewed samples of completions that pass
+P but fail H, we found no true fault (\cref{sec:disc-hidden}). This is a judgement about H as the source of
+grading and feedback, not about the question itself, which remains open.

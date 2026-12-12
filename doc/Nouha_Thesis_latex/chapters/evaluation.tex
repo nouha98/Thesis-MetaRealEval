@@ -30,13 +30,26 @@ The review accepted 98 drafts, 49 of them only after edits, and rejected 68: abs
 inputs that are framework objects, docstrings without stated behaviour, and background concurrency. These
 analyses therefore cover 98 of the 351 tasks (28\%), and the hidden suite covers 75. The tasks are not a
 random sample. They are classes with standard-library inputs that can be generated and with behaviour the
-docstring states, so the results describe this subset and not the whole benchmark. The contracts were
-proposed by an AI pass and confirmed by the author alone, and six later revisions were used before the
-author had confirmed them. Contracts can also be wrong. The audit found two input domains that had to be
-revised, the scenario generator ignored parameters the review had switched off, and the review of the
-output rules for H kept type assertions that the docstring contradicts, which caused 266 of the 778
-completions that pass P but fail H v1. Each of these errors was found and handled, but others may
-remain undetected.
+docstring states, so the results describe this subset and not the whole benchmark. All 166 drafts
+received a review decision. The decisions were proposed by an AI pass and confirmed by the author, so
+they are not independent human labels, and six later revisions were used without the author's
+confirmation. Contracts can also be wrong. The audit found two input domains that had to be revised, the
+scenario generator ignored parameters the review had switched off, and the review of the output rules for
+H kept type assertions that the docstring contradicts, which caused 266 of the 778 completions that pass P
+but fail H v1. Each of these errors was found and handled, but others may remain undetected.
+
+\paragraph{What the checks on contracts show.}
+The pipeline checks contracts in several ways, and each check covers only one part. The usability check
+shows that a contract can produce at least one generated test that runs on the reference. The witness
+replay shows that each recorded witness reproduces its difference when it is run again (881 of 881).
+Admission on the reference shows that a hidden test passes on the reference implementation. The review
+checked each contract against fixed rules, and the audit judged a sample of 97 hidden tests (91 valid, 6
+over-specified). The later corrections show that some first versions were wrong. None of these checks
+shows that a contract describes everything the task specifies and nothing more. A test can pass on the
+reference and still demand something the docstring leaves open, which is the over-specification we found
+in H v1 and A3. The checks were also not evaluated as a separate study of how accurate the contracts are.
+Inferring specifications with a model, reviewing contracts automatically and supporting the unsupported
+tasks are left for future work.
 
 \paragraph{Hidden tests and A3.}
 All A3 verdicts were first proposed by an AI pass and then checked by the author, who decided all of them.

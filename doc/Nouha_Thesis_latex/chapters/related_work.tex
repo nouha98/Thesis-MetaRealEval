@@ -59,6 +59,30 @@ Agreement between generated programs has been used as a signal before. CodeT \ci
 
 Finally, Ponnusamy \cite{ponnusamy2025sbc} proposes the SBC score, which compares the requirements recovered from generated code with the original requirements. We use a simplified, purely lexical version of it as a secondary signal.
 
+\section{Which Inputs a Test May Use}
+\label{sec:rw-inputs}
+
+A test is only fair if its input is one that the specification allows. A function that takes a list may or
+may not accept an empty list, negative numbers or nested lists, and a test that uses such an input can
+reject a correct program. Benchmarks settle this in different ways. The 164 problems of HumanEval and their
+tests were written by hand, with 7.7 tests per problem on average \cite{chen2021codex}, and the tests of
+ClassEval were written by hand from each class skeleton \cite{du2023classeval}. In both, the authors decide
+which inputs are valid. EvalPlus generates many new inputs and therefore has to make this decision
+explicit. Its authors add preconditions as assertions to the reference solutions, which they call program
+input contracts, for 83 of the 164 tasks, and they discard generated inputs that violate them
+\cite{liu2023evalplus}. RealClassEval generates its tests with Pynguin \cite{rahman2025realclasseval}, which
+builds inputs from type annotations where they exist and from random values otherwise, and which takes
+the values returned by the original class as the expected results \cite{lukasczyk2022pynguin}. These inputs
+are chosen to cover the code of the reference, not derived from the docstring. In property-based testing,
+keeping generated inputs valid is a known difficulty, the test-case validity problem; traditionally the
+tester has to write a check for validity by hand \cite{maciver2019hypothesis}.
+
+Our contracts play the role of EvalPlus's preconditions for RealClassEval. They are drafted from the
+skeleton's annotations and docstrings (and, where these say nothing, from literals in the benchmark's tests
+and from default values), and then reviewed against the docstrings (\cref{ch:approach}). Taking the input
+domain from what the reference happens to accept would risk the same over-specification that we found in
+the hidden tests (\cref{sec:disc-hidden}).
+
 \section{Statistical Reliability of Model Evaluations}
 \label{sec:rw-statistics}
 

@@ -16,6 +16,11 @@
 % the evaluation cohort.
 % RQ5 (repair vs resampling): not pursued because the H results did not give a sufficiently promising
 % basis for a confirmatory experiment (decisions 10.12); the question itself stays open.
-% Contracts (decisions 4, 9.7, threats "Contracts"): wider drafter support for the 185 unsupported tasks
-% (non-stdlib imports, dataclass fields, constructors, side effects), and an AI pre-reviewer checked
-% against independent human decisions; contracts from any source still need execution checks and audits.
+% Contracts (decisions 4, 9.7, threats "Contracts" + "What the checks on contracts show"): the current drafter
+% is rule-based (annotations, docstrings, test literals, defaults); no model infers specifications yet.
+% Future: (1) model-suggested input requirements, output rules and properties; (2) an AI pre-reviewer
+% validated against NEW, blind human labels (the 166 decisions are AI-proposed, author-confirmed, so not
+% independent); (3) wider drafter support for the 185 unsupported tasks. Order of evidence: the task
+% specification sets the requirements; source code and runtime behaviour of the reference are supporting
+% evidence only (what the reference happens to accept is not what the task requires; dataclass fields give
+% structure, not valid values); execution checks test proposed contracts; human review for ambiguous cases.

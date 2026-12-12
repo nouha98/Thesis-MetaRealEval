@@ -85,7 +85,8 @@ faults among such programs, so a dropped test is not necessarily over-specified.
 removed the rejection of every erroneous program and also of every true-fault program, although most of
 the true-fault programs were rejected for a reason other than the fault. It can only remove what another
 model also does: 28 of the 29 completions that are still rejected are qwen36-35b completions on
-post\_312. Only 4 of the 24 dropped v1 tests (3 of 12 in v2) were among the reviewed tests, and they were
+post\_312. Programs that two models wrote identically do not drive the result: when they are left out of
+the pool, every count stays the same. Only 4 of the 24 dropped v1 tests (3 of 12 in v2) were among the reviewed tests, and they were
 over-specified; the others were not reviewed. Finally, it is one run on the same cohort and the same
 completions as the reviews. It shows that a filter of this kind trades detection for fewer wrong
 rejections here. It does not show that the benchmark gets better in general.

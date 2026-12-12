@@ -20,6 +20,15 @@
 % External: three models, two benchmarks, panels differ between tiers, task saturation / floor.
 % Conclusion: small n in RQ3/RQ4/cross-RQ, coarse tau_b with three models, no multiple-test correction.
 
+\paragraph{Reproducibility across machines.}
+To check that the extension code did not change Tier 1, we re-scored 2,550 stored Tier 1 completions on
+the cluster with the final code. 2,543 got their stored verdict, and none of the differences came from the
+code. The other 7 are all solutions to HumanEval/32 that find a root of a polynomial with a fixed number of
+Newton steps. On the machine that produced the stored results, all of them reproduce in two separate runs.
+The code and the test are both deterministic, so the cause is most likely the floating-point library of
+the platform: when the iteration does not converge, small differences in the last bits lead it to a
+different end point. Verdicts on such numerical tasks can therefore depend on the machine.
+
 \paragraph{Contracts.}
 The witness search, the hidden tests, A3 and the coupling analysis all need a reviewed input contract for
 the class. Of the 351 evaluation tasks, the drafter could build a contract for 166. The other 185 were
@@ -90,7 +99,12 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 \subsection{Witnesses for Equivalent Mutants}
 % results_tier2_ext/witness/full (on freia; pull before citing), decisions doc section 10.
 % Generator bug (9.9): report the original RQ1 result (64 paired tasks, -0.181, p = 0.001) AND the
-% sensitivity without post_112/227/295 (rq1_robustness_excluded.md) side by side; original stays the record.
+% sensitivity without post_112/227/295 side by side; original stays the record. Sensitivity (decisions 10,
+% 2026-12-12): primary -0.168, p = 0.002, 62 paired tasks, paired rank-biserial -0.622; historical -0.154
+% (200 tasks); every population keeps its sign and p <= 0.002 -> no conclusion changes. Original paired
+% rank-biserial (results_tier2_ext/witness/rq1_robustness.md, local): historical -0.747, supported -0.748,
+% primary -0.656, full trace -0.736, unresolved-as-survived -0.799 (excluded run: -0.740/-0.729/-0.622/-0.703/-0.791).
+% Write p < 0.001 where the table prints 0.000.
 
 \subsection{Mutant-Fault Coupling}
 % Use the corrected run results_tier2_ext/coupling/full_v2 (decisions doc 9.9: generator bug fixed
@@ -342,7 +356,9 @@ least one program of another model that passes P and A2. Each model's completion
 tests that remain, so a model's own completions never take part in choosing the tests that judge them. A
 completion whose program another model also wrote is protected by this rule; this affects 13 to 32 of the
 originally rejected completions per model. We therefore also ran the filter with a stricter pool that
-leaves out every program the evaluated model also wrote: \pending{strict-pool result, decisions 10.13}. The rule treats a program that passes P and A2 as acceptable.
+leaves out every program the evaluated model also wrote. Every count stayed the same; only the pools
+became smaller (407, 290 and 333 programs instead of 418, 314 and 354). Each test that rejected a shared
+program also fails on a program that only another model wrote, so it is dropped either way. The rule treats a program that passes P and A2 as acceptable.
 That is an assumption, because the program review found true faults among such programs. The filter
 therefore measures how well an A3 test agrees with the other models' programs, not whether it is valid.
 The seeded-fault groups are not part of the pool, which the script checks.

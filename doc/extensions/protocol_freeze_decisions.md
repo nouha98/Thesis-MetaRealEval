@@ -426,6 +426,18 @@ Still to do before the results are final (all descriptive or qualitative; none c
 
 **Generator-bug sensitivity for the RQ1 robustness result (written 2026-12-12, before it is run).** The witness pools of post_112, post_227 and post_295 were built with the bug of 9.9 (csn_54 is a development task and not in the full run). A rerun is not done, because the pools would also change for the reason in 9.10. Instead `analyze_rq1_witness.py --exclude RCE_post_snippet_112 RCE_post_snippet_227 RCE_post_snippet_295` recomputes all five populations without these tasks and writes `rq1_robustness_excluded.{json,md}`; the frozen `rq1_robustness.{json,md}` is not touched (regression test in `test_witness_full_run.py`). Both are reported: the original result on all tasks (primary −0.181, p = 0.001, 64 paired tasks) stays the record, and the sensitivity sits next to it. A conclusion "changes" by the criteria of 10.12.
 
+*Result (freia, 2026-12-12; `rq1_robustness_excluded.md`, 348 tasks, authoritative, 0 member kill disagreements).* LLM − operator gap with the original value in brackets:
+
+| population | operator | LLM | gap | paired tasks | Wilcoxon p | paired rank-biserial |
+|---|---|---|---|---|---|---|
+| historical | 903/1,353 = 0.667 | 408/795 = 0.513 | −0.154 (−0.157) | 200 (203) | < 0.001 | −0.740 (−0.747) |
+| supported, historical | 341/463 = 0.737 | 159/296 = 0.537 | −0.199 (−0.202) | 70 (73) | < 0.001 | −0.729 (−0.748) |
+| **primary confirmed (D3)** | 281/376 = 0.747 | 128/221 = 0.579 | **−0.168 (−0.181)** | 62 (64) | **0.002 (0.001)** | −0.622 (−0.656) |
+| full trace | 336/437 = 0.769 | 159/267 = 0.596 | −0.173 (−0.184) | 68 (71) | < 0.001 | −0.703 (−0.736) |
+| unresolved counted as survived | 281/569 = 0.494 | 128/477 = 0.268 | −0.226 (−0.226) | 91 (94) | < 0.001 | −0.791 (−0.799) |
+
+**No conclusion changes** by the criteria of 10.12: every gap keeps its sign and stays significant, and the primary gap changes by 7%. The original result on all tasks stays the record. The original paired rank-biserial values (in brackets) were read from `rq1_robustness.md`, copied locally to `results_tier2_ext/witness/` on 2026-12-12 together with the excluded run.
+
 ### 10.1 A2 tuning on development tasks: `cover_k` (2026-11-24)
 
 **Rule, stated before the dev numbers were read:** choose the `cover_k` ∈ {1, 3, 5} with the highest held-out *P or H* detection on the development primary population; the smaller k on ties; at most 20 tests per task (a separate cap, enforced by `max_tests`).
@@ -1360,3 +1372,25 @@ Documented gain lost, per task: csn_82 all of it (7 in v1, 6 in v2, in every fol
 - *Reported:* the per-model table above, side by side with the pre-registered numbers.
 - *Reading:* the filter results are treated as provisional until this check is in. A conclusion "changes" by the criteria of 10.12: in particular, if the reduction of rejected completions or the size of the detection loss (documented gain 22 → 11–13, 20 → 11) changes by more than 20%.
 - *Unchanged limitation:* 20 (v1) and 9 (v2) dropped tests were never reviewed, so it is not known whether they are over-specified.
+
+*Strict-pool result (freia, 2026-12-12; `differential_admission_strict.json`).* The guards passed again: baseline reproduced, pool and fault groups disjoint, full pool rejects nothing.
+- *Pools:* the strict pools are smaller (gemma 407, qwen36 290, qwen38 333 programs, against 418 / 314 / 354), and no program is protected through a shared copy any more (0 / 0 / 0).
+- *Counts:* every other count is **identical** to the pre-registered run, in both versions:
+  - tests removed: v1 24 / 23 / 21, v2 12 / 10 / 11;
+  - rejected completions: v1 106 → 0, 128 → 28, 55 → 1; v2 87 → 0, 108 → 28, 50 → 1;
+  - documented gain: v1 22 → 11 / 11 / 13, v2 20 → 11;
+  - reviewed programs by verdict;
+  - the "only timeout" and "only reviewed true fault" counts, both empty.
+- *Why the counts do not move:* every test that rejected a shared program also fails on at least one program written only by another model, so it is dropped either way.
+- **No conclusion changes.** The filter results above are no longer provisional. The 20 (v1) and 9 (v2) dropped tests that were never reviewed stay a stated limitation.
+
+### 10.14 Final baseline check: Tier 1 unchanged (freia, 2026-12-12)
+
+`verify_tier1_unchanged.py` (default tasks 0, 2, 10, 32, 38; stored results in `results/`) re-scored 2,550 stored Tier 1 completions through the current benchmark adapter. **2,543 / 2,550 agree.** The 7 differences are all on task 32 and all qwen3-next-80b-a3b-instruct completions (original, control_resample, formal, reorder ×2, terse, llm_reorder_02). For each of them the legacy code path also disagrees with the stored verdict, so the script classifies them as environment flakiness, not as adapter changes. **Adapter changes: 0.** Tier 1 results are unchanged by the extension code.
+
+*Follow-up on the 7 cases (local, 2026-12-12).* They are platform differences, not run-to-run flakiness.
+- *Locally reproduced:* `verify_tier1_unchanged.py --tasks 32 --results results_tier1` on the local Windows machine reproduced all 330 stored verdicts of task 32, including the 7, in two separate runs (330/330, 0 differences). The stored verdicts of `results_tier1` are the ones freia compared against.
+- *Both the code and the test are deterministic:* the 7 completions are Newton–Raphson root finders with a fixed 100 iterations and no randomness or clock, and the HumanEval/32 test draws its 100 polynomials from `random.Random(42)`.
+- *Not near-threshold values:* locally, the 4 completions stored as failing end far from a root on one polynomial (worst |poly(x)| = 128), and the 3 stored as passing stay well inside the tolerance of 1e-4 (worst 1.85e-05, 1.85e-05, 1.22e-09). The verdicts therefore flip on freia because the iteration path differs, not because of rounding at the threshold.
+- *Most likely cause (not proven):* Python's `math.pow` calls the platform C library, whose results need not be bit-identical between Windows and Linux. A Newton iteration that does not converge within its 100 steps can amplify such last-bit differences into a different end point. This is consistent with the flips going both ways (4 False → True, 3 True → False) and with all 7 being on the one numerically iterative task of the five checked.
+- *Consequence:* on the platform that produced them, the stored Tier 1 verdicts reproduce exactly. On another platform, 7 of the 2,550 checked completions (0.3%, all on HumanEval/32) get the opposite verdict. Stored results are not changed. This is reported as a reproducibility limitation.

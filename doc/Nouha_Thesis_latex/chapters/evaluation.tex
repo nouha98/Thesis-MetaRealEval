@@ -41,8 +41,10 @@ analyses therefore cover 98 of the 351 tasks (28\%), and the hidden suite covers
 random sample. They are classes with standard-library inputs that can be generated and with behaviour the
 docstring states, so the results describe this subset and not the whole benchmark. All 166 drafts
 received a review decision. The decisions were proposed by an AI pass and confirmed by the author, so
-they are not independent human labels, and six later revisions were used without the author's
-confirmation. Contracts can also be wrong. The audit found two input domains that had to be revised, the
+they are not independent human labels. Four contracts were rejected after a usability check, because
+their reference class cannot run (an undefined name, or a required environment variable). Two accepted contracts (post\_249 and
+post\_305) were revised later to restrict a parameter to the values the docstring lists, and the author
+has not yet confirmed these two revisions. Contracts can also be wrong. The audit found two input domains that had to be revised, the
 scenario generator ignored parameters the review had switched off, and the review of the output rules for
 H kept type assertions that the docstring contradicts, which caused 266 of the 778 completions that pass P
 but fail H v1. Each of these errors was found and handled, but others may remain undetected.
@@ -407,5 +409,7 @@ tests in v1 and 12 in v2. Of these, 4 (v1) and 3 (v2) were among the reviewed te
 over-specified; no valid test was dropped. This is the same result as \cref{tab:a3-pertest} and adds no
 new evidence. The other 20 and 9 dropped tests were not reviewed. No test was dropped only because of a
 timeout, and none only because of programs that the review marked as true faults, but most programs of
-the pool were not reviewed. Second, this is one run on the same cohort and the same completions as the
+the pool were not reviewed. All dropped tests lie on five tasks (csn\_53, csn\_82, csn\_142, post\_219 and
+post\_312). Neither of the two tasks whose reference uses the clock or randomness is among them, so flaky
+tests do not explain the drops. Second, this is one run on the same cohort and the same completions as the
 reviews. It shows what a filter of this kind does here. It does not show that it holds elsewhere.

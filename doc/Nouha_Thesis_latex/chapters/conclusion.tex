@@ -14,6 +14,12 @@
 % rejections 289 -> 29 / 245 -> 29 but kept only 161-163 / 161 documented detections (172/170 before,
 % 150 for P+A2); future work = generate without reference names + validate on implementations outside
 % the evaluation cohort.
+% More on generated tests (decisions 10.15): (1) keep a test's documented check apart from the details it
+% pins (one test often carries both, so rule F can only keep or drop the whole test); (2) softer rules than
+% "drop on one failure": a threshold, or scoring tests and programs together instead of dropping (CodeT
+% ranks instead of dropping); (3) a fresh, independently labelled cohort, the only way to make the filter
+% results confirmatory; (4) checking each name, shape and format against the docstring: fill in after
+% rule S (10.15 part B) has run.
 % RQ5 (repair vs resampling): not pursued because the H results did not give a sufficiently promising
 % basis for a confirmatory experiment (decisions 10.12); the question itself stays open.
 % Contracts (decisions 4, 9.7, threats "Contracts" + "What the checks on contracts show"): the current drafter

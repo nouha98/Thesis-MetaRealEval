@@ -79,6 +79,10 @@ The coverage limitation goes into the thesis.
 
 *Update 2026-11-22.* The contract review (rules R1–R6, `contract_prereview_tier{A,B,C}.md`) and the usability check leave **98 evaluation tasks with a reviewed, usable contract** (68 rejected), so the H-ready cohort can be at most about 98 tasks and the estimates above are too high.
 
+*Status of the six contracts marked "awaiting user confirmation" (checked against the files 2026-12-12; corrects earlier notes that said all six were in use).* Their reviewer field still says "revision after the usability check; awaiting user confirmation", but the revisions are of two kinds:
+- **csn_257, post_14, post_221, post_222: rejected** after the usability check (R2, an undefined name makes the reference raise `NameError`; post_222 also reads an environment variable, R4). They are not among the 98 accepted contracts and are not used by the hidden suite, A3 or the output specifications. They are listed in `coupling_v1.json` only because that file has one entry for each of the 375 tasks.
+- **post_249 and post_305: accepted with edits**, and in use: a `choices` constraint for `role` (post_249) and for `action_type` (post_305), taken from the docstrings, plus a `from_dict` hint and own-class observation for post_249. Both belong to the hidden suite H v1 / v1.1 and appear in the A3 targets and output specifications. The author has not confirmed these two revisions. If the author confirms them, only the reviewer text changes; if not, they stay reported as unconfirmed.
+
 ## 5. Compatibility check before reusing historical RQ2 samples: cost and feasibility
 
 **Statistical feasibility.** The original and control arms of RQ2 are two independent 10-sample draws from the same prompt and serving period. They are an exact no-drift benchmark for "fresh 10 vs historical 10" (`results_tier2_ext/compat_check_feasibility.json`; 300 random task subsets each).
@@ -1394,3 +1398,47 @@ Documented gain lost, per task: csn_82 all of it (7 in v1, 6 in v2, in every fol
 - *Not near-threshold values:* locally, the 4 completions stored as failing end far from a root on one polynomial (worst |poly(x)| = 128), and the 3 stored as passing stay well inside the tolerance of 1e-4 (worst 1.85e-05, 1.85e-05, 1.22e-09). The verdicts therefore flip on freia because the iteration path differs, not because of rounding at the threshold.
 - *Most likely cause (not proven):* Python's `math.pow` calls the platform C library, whose results need not be bit-identical between Windows and Linux. A Newton iteration that does not converge within its 100 steps can amplify such last-bit differences into a different end point. This is consistent with the flips going both ways (4 False → True, 3 True → False) and with all 7 being on the one numerically iterative task of the five checked.
 - *Consequence:* on the platform that produced them, the stored Tier 1 verdicts reproduce exactly. On another platform, 7 of the 2,550 checked completions (0.3%, all on HumanEval/32) get the opposite verdict. Stored results are not changed. This is reported as a reproducibility limitation.
+
+### 10.15 The unreviewed dropped tests, and one filter that checks names against the docstring (post hoc; written 2026-12-12, before any of it is run)
+
+**Why.** A review of 10.13 (2026-12-12) made two points:
+- Rule F judges a test by whether the other models' programs pass it. Over-specification is about what the docstring promises, and rule F cannot see that.
+- 20 (v1) and 9 (v2) of the tests that rule F drops were never reviewed. So it is not known whether rule F dropped a valid test because a faulty program sat in the pool.
+
+Two analyses follow, in this order (Part A, then Part B). Both are post hoc and use the same cohort and completions as the reviews. Nothing is generated. H v1, H v1.1, the A3 primary numbers and the rule F numbers of 10.13 do not change, and RQ5 stays not run.
+
+**Part A: review of the dropped tests that were never reviewed.**
+- *Units:* the A3 tests that rule F drops with the full pool (24 in v1, 12 in v2; 10.13) and that are not among the 143 reviewed tests of 10.11. That is 20 tests in v1 and 9 in v2. The script stops if the counts differ.
+- *Sheet:* `scripts/a3_dropped_sheet.py` (read-only; freia) writes `a3_review/dropped/{sheet.md, items.csv}`. For each test it shows the skeleton, the test, and the pool programs that fail it: how many, which models wrote them, and the outcome. The code of at most three of these programs is shown, the ones with the most completions first. Held-out detection is **not** shown, so a verdict cannot lean on whether the test catches faults.
+- *Procedure:* as in 10.11 (b). An AI first pass proposes each verdict with one written reason (`first_pass_reasons.md`). The researcher then checks every item against the docstring. Probes that use only behaviour stated in the docstring, and the failing line of each test on the programs shown, are recorded in `a3_review/checks/`. The static screen of 10.11 is **not** used here, so these verdicts do not depend on Part B. The labels are the same as before: valid / over-specified / invalid.
+- *Reported:* the counts per version and per task. They are reported apart from the 143 and never pooled with them, because the 143 are a random sample and these tests were selected by rule F. For every documented gain group that rule F loses (10.13), the dropped tests that detect it are listed with their verdicts.
+- *Reading:* no test was dropped only because of a timeout (10.13). So a dropped test judged valid fails on a pool program that breaks the docstring: rule F removed a correct test because a faulty program was in the pool. A dropped test judged over-specified was removed for the reason rule F targets. In neither case do the documented counts change. "Documented" was judged per fault group (10.11), and an over-specified test can still detect a documented fault (R5, 10.12).
+
+**Part B: rule S, a filter that checks names against the docstring.** It is run only after every Part A verdict is adopted, and the script refuses to run before that.
+- *Rule S:* an A3 test is dropped if it reads a dictionary key or an attribute whose name does not occur as a whole word in the task skeleton. The skeleton is the class with its signatures and docstrings, as the models saw it. A key is a string constant in `x['k']` or `x.get('k')`. An attribute is `x.name`, except on `module_0`, `pytest` and `math`. Two kinds of names are ignored: names of classes the test defines itself, and a fixed list of 17 common method names (append, items, values, keys, get, count, startswith, split, strip, lower, upper, join, raises, approx, inf, isclose, splitlines).
+- This is the static screen of 10.11 (`a3_review/checks/validity_static.py`) with one change: the skeleton is read from the task instead of being parsed back out of the review sheet. Parsing the sheet cut the post_194 skeleton at a code fence inside its docstring, which caused the `next` hits recorded in 10.11. Nothing else changes, and the list of ignored names is not extended.
+- *One rule, no variants:* no threshold, no rule for tuple length or formats, and no combination with rule F.
+- *Applied to:* every A3 test of the version (213 / 160). Rule S uses no pool, so one filtered suite judges all three models.
+- *Reported, as in 10.13 and with the same denominators:*
+  - tests removed;
+  - per model, the completions passing P and A2 that A3 rejects, before → after;
+  - held-out groups detected beyond P + A2, and documented gain groups, before → after;
+  - the same per task;
+  - one table with three rows: no filter, rule F (10.13), rule S;
+  - how many tests rule S and rule F (full pool) both drop.
+- *Agreement with the review labels.* It is reported but not used to score the rule:
+  - flagged or not × verdict for the 143 tests. These are not independent: the static screen was one of the screens behind these verdicts, and its flags on them are already known (10 of the 45 over-specified tests; among the valid ones T2-100, T2-131 and the post_194 parsing artefact);
+  - the same, separately, for the 29 tests of Part A. These were judged without the screen, but they were selected by rule F.
+- *Guards (the script stops if any fails):*
+  - the baseline of 10.13 is reproduced;
+  - on the 143 reviewed tests, rule S flags the tests listed in `validity_static_out.txt` and no others, except that it may flag fewer where the skeleton contains a code fence;
+  - every Part A verdict is filled in.
+- *Expected, written down before the run:*
+  - Rule S should remove the rejections on post_219, whose tests read undocumented keys, and part of those on post_312 in v1 (`_score`).
+  - It cannot see the reference's 4-tuple (csn_82), the bit order (csn_53) or the filtering on post_312, so those rejections should stay.
+  - Over-specified tests detect held-out faults about as often as valid ones (R5), and rule S drops a flagged test whether or not it rejects any program. So it may lose detection on tasks where rule F lost none.
+- *Not blind:* the rule was designed from these reviews, and its result on the 143 labelled tests is known. Pre-registering one rule rules out choosing among variants. It does not remove this same-cohort bias.
+- *Reading:* post hoc and descriptive, with no thresholds, and reported whatever it shows. It shows what a name check against the docstring does on this cohort, not that it holds elsewhere.
+- Script: `scripts/a3_spec_filter.py` (read-only; writes `results_tier2_ext/robustness/spec_filter.json`). If Part B is not run, it is recorded here as not run.
+
+**Five-run rerun audit: not done.** From `differential_admission.json` (per fold, `per_task.tests_removed`, checked 2026-12-12), every test that rule F drops lies on csn_53, csn_82, csn_142, post_219 or post_312. None lies on the two tasks with environment tags (csn_220, post_295; 10.11), and no test was dropped only because of a timeout (10.13). The grading already re-runs every timeout alone (10.5), and the validity execution screen re-ran every failure alone (10.11). A rerun audit would change no reported number. So rule F acts on over-specification, not on flaky tests.

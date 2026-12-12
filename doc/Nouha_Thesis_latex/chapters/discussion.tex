@@ -65,14 +65,20 @@ on the reference, and A3 adds a check that each assertion quotes the docstring. 
 Passing on the reference shows that the test agrees with one possible implementation, not that it
 follows from the specification. In our data the quote check was met by assertions that the quoted
 words do not support. A test suite meant to judge other implementations needs its assertions checked
-against the specification itself. In our study, only human review did that.
+against the specification itself. In our study, only human review did that. One aid in that review was a
+simple static check: it lists the dictionary keys and attribute names that a test reads but the skeleton
+never mentions. It flagged only 10 of the 45 over-specified tests. The other 35 were found by running the
+tests on the models' programs and by reading them against the docstring. They pin details such as a
+trailing space on post\_155 or the removal of non-matching notes on post\_312.
 
 A natural next step is \emph{differential admission}: admit a generated test only if it also passes on
 other programs that meet the docstring, so that tests which pin reference details are filtered out. We did
 not build a new generator for it, but we tried the idea once on the existing A3 tests, after the other
 results were known. A test is dropped if it fails on at least one program of another model that passes P
 and A2, and each model's completions are then judged by the tests that remain. The rule was written down
-before the numbers were computed. Of the 1,596 completions that pass P and A2, A3 rejected 289 (v1) or
+before the numbers were computed. It is strict, since one failing program is enough to remove a test.
+CodeT \cite{chen2023codet} uses agreement differently: it keeps every generated test and uses agreement
+only to rank the solutions. Of the 1,596 completions that pass P and A2, A3 rejected 289 (v1) or
 245 (v2) before the filter and 29 after it. The price is detection. The documented gain over P with A2
 falls from 22 to between 11 and 13 groups in v1 and from 20 to 11 in v2. So P with A2 and the filtered A3
 detects 161 to 163 of the 201 groups, against 150 without A3 and 172 or 170 with the unfiltered tests.
@@ -81,7 +87,9 @@ the tests that reject the other models' programs. On post\_219 and post\_312 the
 rejections without losing a detection.
 
 The filter has limits. It treats a program that passes P and A2 as acceptable, but the review found true
-faults among such programs, so a dropped test is not necessarily over-specified. In the reviewed sample it
+faults among such programs, so a dropped test is not necessarily over-specified. The models may also share
+a reading of the docstring. A test that all their programs pass then agrees with the models, and that does
+not make it correct. In the reviewed sample it
 removed the rejection of every erroneous program and also of every true-fault program, although most of
 the true-fault programs were rejected for a reason other than the fault. It can only remove what another
 model also does: 28 of the 29 completions that are still rejected are qwen36-35b completions on

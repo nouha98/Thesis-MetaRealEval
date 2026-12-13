@@ -1,0 +1,187 @@
+== D1-1 RCE_csn_snippet_142 test_h_10 (qwen36-35b)
+   program 1 (29d6589ebce1) probe: keys differing from the docstring list (default call): {'template': ['cmake', 'make', 'qmake', 'scons', 'waf'], 'tools_supported': ['cmake', 'make', 'qmake', 'scons', 'waf']}
+   program 1 (29d6589ebce1) test:  assert: assert data['template'] == []
+== D1-2 RCE_csn_snippet_142 test_h_13 (qwen38-27b)
+   program 1 (29d6589ebce1) probe: keys differing from the docstring list (default call): {'template': ['cmake', 'make', 'qmake', 'scons', 'waf'], 'tools_supported': ['cmake', 'make', 'qmake', 'scons', 'waf']}
+   program 1 (29d6589ebce1) test:  assert: assert project_template["template"] == []
+== D1-3 RCE_csn_snippet_142 test_h_7 (gemma4-31b-it)
+   program 1 (29d6589ebce1) probe: keys differing from the docstring list (default call): {'template': ['cmake', 'make', 'qmake', 'scons', 'waf'], 'tools_supported': ['cmake', 'make', 'qmake', 'scons', 'waf']}
+   program 1 (29d6589ebce1) test:  assert: assert result['template'] == []
+== D1-4 RCE_csn_snippet_53 test_h_10 (qwen38-27b)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert bits(1) == [True, False]
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert bits(1) == [True, False]
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert bits(1) == [True, False]
+== D1-5 RCE_csn_snippet_53 test_h_6 (gemma4-31b-it)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert result == [True, False]
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert result == [True, False]
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert result == [True, False]
+== D1-6 RCE_csn_snippet_53 test_h_8 (qwen36-35b)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert vals[0] is True
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert vals[0] is True
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert vals[0] is True
+== D1-7 RCE_csn_snippet_82 test_h_10 (qwen36-35b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, rel_pos = result
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  ValueError not enough values to unpack (expected 4, got 0) | at: subword, start, end, rel_pos = result
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, rel_pos = result
+== D1-8 RCE_csn_snippet_82 test_h_11 (qwen38-27b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  assert: assert result[0] == "word"
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  assert: assert result[0] == "word"
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  assert: assert result[0] == "word"
+== D1-9 RCE_csn_snippet_82 test_h_12 (qwen38-27b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  IndexError string index out of range | at: cursor = result[3]
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  IndexError string index out of range | at: cursor = result[3]
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  IndexError string index out of range | at: cursor = result[3]
+== D1-10 RCE_csn_snippet_82 test_h_13 (qwen38-27b)
+   program 1 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 1 (5d1335e86c4c) test:  assert: assert any(word in result for word in original.split(" "))
+   program 2 (32a64c105515) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (32a64c105515) test:  assert: assert any(word in result for word in original.split(" "))
+   program 3 (4834c7a0136e) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 3 (4834c7a0136e) test:  assert: assert any(word in result for word in original.split(" "))
+== D1-11 RCE_csn_snippet_82 test_h_5 (gemma4-31b-it)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  assert: assert result[0] == "world"
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  assert: assert result[0] == "world"
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  assert: assert result[0] == "world"
+== D1-12 RCE_csn_snippet_82 test_h_6 (gemma4-31b-it)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  assert: assert result == ("world", 6, 11, 1)
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  assert: assert result == ("world", 6, 11, 1)
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  assert: assert result == ("world", 6, 11, 1)
+== D1-13 RCE_csn_snippet_82 test_h_7 (gemma4-31b-it)
+   program 1 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 1 (5d1335e86c4c) test:  IndexError string index out of range | at: assert res[0] == "a"
+   program 2 (32a64c105515) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (32a64c105515) test:  IndexError string index out of range | at: assert res[0] == "a"
+   program 3 (4834c7a0136e) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 3 (4834c7a0136e) test:  IndexError string index out of range | at: assert res[0] == "a"
+== D1-14 RCE_csn_snippet_82 test_h_8 (qwen36-35b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  assert: assert result[0] == "abc"
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  IndexError string index out of range | at: assert result[0] == "abc"
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  IndexError string index out of range | at: assert result[0] == "abc"
+== D1-15 RCE_csn_snippet_82 test_h_9 (qwen36-35b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = comp.relevant_part(original, pos)
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  ValueError not enough values to unpack (expected 4, got 0) | at: subword, start, end, offset = comp.relevant_part(original, pos)
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = comp.relevant_part(original, pos)
+== D1-16 RCE_post_snippet_219 test_h_11 (qwen38-27b)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2.0
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2.0
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2.0
+== D1-17 RCE_post_snippet_219 test_h_5 (gemma4-31b-it)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+== D1-18 RCE_post_snippet_219 test_h_6 (gemma4-31b-it)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_total_tokens' | at: assert stats['avg_total_tokens'] == 30
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_total_tokens' | at: assert stats['avg_total_tokens'] == 30
+   program 3 (05a19ea7f329) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turns']
+   program 3 (05a19ea7f329) test:  KeyError 'avg_total_tokens' | at: assert stats['avg_total_tokens'] == 30
+== D1-19 RCE_post_snippet_219 test_h_8 (qwen36-35b)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 15.0
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 15.0
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 15.0
+== D1-20 RCE_post_snippet_219 test_h_9 (qwen36-35b)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  assert: assert 'avg_input_tokens' in stats
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  assert: assert 'avg_input_tokens' in stats
+   program 3 (05a19ea7f329) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turns']
+   program 3 (05a19ea7f329) test:  assert: assert 'avg_input_tokens' in stats
+== D2-1 RCE_csn_snippet_142 test_h_13 (qwen38-27b)
+   program 1 (29d6589ebce1) probe: keys differing from the docstring list (default call): {'template': ['cmake', 'make', 'qmake', 'scons', 'waf'], 'tools_supported': ['cmake', 'make', 'qmake', 'scons', 'waf']}
+   program 1 (29d6589ebce1) test:  assert: assert template['template'] == []
+== D2-2 RCE_csn_snippet_53 test_h_10 (qwen38-27b)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert module_0.Bits(2)(1) == [True, False]
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert module_0.Bits(2)(1) == [True, False]
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert module_0.Bits(2)(1) == [True, False]
+== D2-3 RCE_csn_snippet_53 test_h_6 (gemma4-31b-it)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert result == [True, False]
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert result == [True, False]
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert result == [True, False]
+== D2-4 RCE_csn_snippet_53 test_h_8 (qwen36-35b)
+   program 1 (2b97058034f8) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 1 (2b97058034f8) test:  assert: assert out[0] == True
+   program 2 (69eb5b4a3367) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 2 (69eb5b4a3367) test:  assert: assert out[0] == True
+   program 3 (280dc7c05109) probe: Bits(4)(5) = [False, True, False, True] | 4 bools: True | order: MSB-first
+   program 3 (280dc7c05109) test:  assert: assert out[0] == True
+== D2-5 RCE_csn_snippet_82 test_h_5 (qwen36-35b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = c.relevant_part(original, pos)
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = c.relevant_part(original, pos)
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = c.relevant_part(original, pos)
+== D2-6 RCE_csn_snippet_82 test_h_6 (qwen38-27b)
+   program 1 (d22830ca7d69) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": 'abc'}
+   program 1 (d22830ca7d69) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = completer.relevant_part("abc", 1)
+   program 2 (5d1335e86c4c) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": '', "'a b',1": '', "'abc',3": ''}
+   program 2 (5d1335e86c4c) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = completer.relevant_part("abc", 1)
+   program 3 (b3957d80ec43) probe: return type: str | word positions ok: True | edge (not stated): {"'ab cd',2": 'ab', "'a b',1": 'a', "'abc',3": ''}
+   program 3 (b3957d80ec43) test:  ValueError not enough values to unpack (expected 4, got 3) | at: subword, start, end, offset = completer.relevant_part("abc", 1)
+== D2-7 RCE_post_snippet_219 test_h_5 (gemma4-31b-it)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+== D2-8 RCE_post_snippet_219 test_h_7 (qwen36-35b)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats['avg_turns'] == 3.0
+== D2-9 RCE_post_snippet_219 test_h_9 (qwen38-27b)
+   program 1 (71cd24b0db20) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 1 (71cd24b0db20) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2
+   program 2 (7c66a4b4c118) probe: missing averages: ['avg input 15'] | avg keys: ['avg_execution_time', 'avg_tokens_per_execution', 'avg_turns_per_execution']
+   program 2 (7c66a4b4c118) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2
+   program 3 (1506749c5123) probe: missing averages: ['avg input 15', 'avg output 30', 'avg total 45'] | avg keys: ['avg_execution_time', 'avg_tokens_input', 'avg_tokens_output', 'avg_tokens_total', 'avg_turn_count']
+   program 3 (1506749c5123) test:  KeyError 'avg_turns' | at: assert stats["avg_turns"] == 2

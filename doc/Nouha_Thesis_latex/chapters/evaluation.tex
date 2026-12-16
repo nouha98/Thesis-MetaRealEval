@@ -115,7 +115,17 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 % Labels come from the 2026-12-13 amendment (9.5): every failing test exported, blind sheets, an AI
 % proposer and a different AI challenger, the author decides every case (same pattern as A3: report the
 % change rate and the challenger's disagreement rate, not as agreement). Report both readings of "open"
-% (main / strict). Supervisor: 15 hand-picked hard cases, he judged step 2 by eye; exact agreement with
+% (main / strict). Raters: Claude Opus 5.5 proposes, GPT-6.2 Sol challenges; Sol first caught both errors
+% planted in one proposal (a wrong line count, a made-up docstring quote), which shows it does disagree, not
+% how often it misses subtle errors. Sol disagreed on 18 of 92 groups (15 specified -> open), mostly on one
+% question: does a term taken from outside the docstring (WebVTT comment block, XML special characters)
+% state the result? Say how the author decided it and report the label counts both ways.
+% Author's decisions (2026-12-16): changed the proposer's label on 8/50 (main), 0 (strict). Shares (9.5
+% "Results"): main ref-specific 29 (0.58 [0.38, 0.77]), unclear 12, missing 7, weak 2, no applicable 0;
+% strict unclear 29 (0.58), missing 9, weak 8, no applicable 4. State the challenger deviations plainly
+% (paired sessions, 4 answers revised after a recheck, agent not sandboxed but logs show only bundle reads).
+% Supervisor 15: final labels match 0/15 (main), 2/15 (strict); real-or-not 7/15 (main). Not independent.
+% Supervisor: 15 hand-picked hard cases, he judged step 2 by eye; exact agreement with
 % our labels from before his answers was 2 of 15; say these were the most disputed cases, not a sample.
 % Say that the failure-reason categories describe the traditional operators only; the comparison with
 % LLM mutants on the same faults is exploratory. Never cite the 32/12/5/1 split as verified.

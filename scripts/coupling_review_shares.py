@@ -1,7 +1,7 @@
 """Category shares of the qualitative coupling review (protocol 9.5 analysis; read-only).
 
     python scripts/coupling_review_shares.py --dir results_tier2_ext/coupling/full/qualitative \
-        [--labels classification_final.csv] [--column final] [--second 15]
+        [--labels classification_final.csv] [--column final] [--second 15] [--out shares.json]
 
 Joins the labels (by case number) with the identity and design weights written by
 coupling_review_sheet.py (classification.csv / sample.json) and reports per frozen category:
@@ -93,6 +93,7 @@ def main() -> int:
     ap.add_argument("--labels", default="classification_final.csv")
     ap.add_argument("--column", default="final")
     ap.add_argument("--second", type=int, default=0)
+    ap.add_argument("--out", default="shares.json", help="output file, relative to --dir")
     args = ap.parse_args()
 
     ident = {int(r["case"]): r for r in csv.DictReader(open(args.dir / "classification.csv", encoding="utf-8"))}
@@ -154,8 +155,8 @@ def main() -> int:
     if args.second:
         out["second_rater_cases"] = second_sheet(args.dir, cases, args.second)
         print(f"\nsecond rater: {out['second_rater_cases']} -> second_rater.md / second_rater.csv")
-    (args.dir / "shares.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
-    print(f"\nwrote {args.dir / 'shares.json'}")
+    (args.dir / args.out).write_text(json.dumps(out, indent=1), encoding="utf-8")
+    print(f"\nwrote {args.dir / args.out}")
     return 0
 
 

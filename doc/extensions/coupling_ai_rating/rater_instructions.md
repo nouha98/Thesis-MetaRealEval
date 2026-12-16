@@ -43,8 +43,12 @@ specification states?
     situations. For example, it says "returns the level of a heading line" and the input, which the
     contract allows, is a line that is not a heading; or the result depends on a situation it never
     mentions, such as removing an item that was never added;
-  - `undocumented_output_detail`: the two results differ only in a detail the specification does not
-    describe: the type of container, the order, wording, whitespace, or a format it leaves open;
+  - `undocumented_output_detail`: the specification says something about the result, and the two results
+    differ only in a detail it does not describe: the type of container, the order, wording, whitespace,
+    or a format it leaves open;
+  - `no_stated_result`: the specification states no particular result for this call at all. It only has
+    general wording ("handles the request") or never says what the method returns, so no result breaks
+    it;
   - `reference_contradicts_docstring`: the reference's result contradicts the specification, and the
     fault's result does not. For example, the docstring says the method returns `None` when nothing is
     found, the reference returns `''` and the fault returns `None`. If the fault's result also breaks the
@@ -64,7 +68,8 @@ Rules:
    the input (a basis above applies), the line is `open`.
 3. "An earlier call raised in the fault": find that earlier call in the line and judge it.
 4. Judge what the specification says, not what its author probably meant. General wording ("handles the
-   request", "processes the data") does not state a particular result.
+   request", "processes the data") does not state a particular result; if that is all there is for the
+   call, the line is `open` with basis `no_stated_result`.
 5. Use only what the sheet shows. Do not assume how the code behaves on calls or inputs that are not shown.
 
 You do not decide the case's category. A script combines your verdicts by a fixed rule.
@@ -105,7 +110,7 @@ An invented example (not from any sheet):
 ]
 ```
 
-- `verdict`: `specified`, `open` or `cannot_judge`. `basis`: one of the four bases when `open`, else `""`.
+- `verdict`: `specified`, `open` or `cannot_judge`. `basis`: one of the five bases when `open`, else `""`.
 - `reason`: one or two sentences. Cite the lines; quote the specification exactly for `specified`.
 - `change`: `local`, `redesign` or `cannot_tell`.
 - `confidence`: `low` if any group is `cannot_judge` or a verdict rests on ambiguous wording, `medium` if a

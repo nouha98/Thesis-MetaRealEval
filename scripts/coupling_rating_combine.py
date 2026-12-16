@@ -16,14 +16,17 @@ at least one `cannot_judge`). Then:
      applicable operator if the change is a `redesign`, else unclear; a pool problem -> unclear;
   4. no failing test -> unclear.
 
-Two readings of "open" (pre-registered): main = all four bases; strict = only
+Two readings of "open" (pre-registered): main = all five bases; strict = only
 reference_contradicts_docstring (the supervisor's reading of the 15 review cases). Labels are computed from
 the proposer's answers and, where the challenger disagrees (`agree: false`), from the challenger's; a
 challenger `flag` keeps the proposer's verdict and marks the case for the researcher.
 
 Writes ai_rating/decisions.csv: one row per case with both raters' labels under both readings, the
-disagreements, the reasons, and empty researcher_label / researcher_note columns. The researcher decides every
-row; coupling_review_shares.py then reads `--labels ai_rating/decisions.csv --column researcher_label`.
+disagreements, the reasons, and empty researcher columns (researcher_label for the main reading,
+researcher_label_strict for the strict reading, researcher_note), which a rerun keeps. Also writes
+ai_rating/review.md, the same rows for reading: both raters side by side per group, disagreements first.
+The researcher decides every row; coupling_review_shares.py then reads `--labels ai_rating/decisions.csv
+--column researcher_label` (and `--column researcher_label_strict`).
 """
 
 from __future__ import annotations
@@ -39,12 +42,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coupling_rating_sheet import group_tests  # noqa: E402
 
 REF = "reference-specific / not a real fault"
-BASES = ("none_negative_empty", "undocumented_input_kind", "undocumented_output_detail",
+BASES = ("none_negative_empty", "undocumented_input_kind", "undocumented_output_detail", "no_stated_result",
          "reference_contradicts_docstring")
 READINGS = {"main": set(BASES), "strict": {"reference_contradicts_docstring"}}
 VERDICTS = ("specified", "open", "cannot_judge")
 CHANGES = ("redesign", "local", "cannot_tell")
 CONFIDENCE = ("high", "medium", "low")
+RESEARCHER = ("researcher_label", "researcher_label_strict", "researcher_note")
+LABELS = ("label_proposer_main", "label_proposer_strict", "label_challenger_main", "label_challenger_strict")
 
 
 def step1(groups: list[dict], reading: str = "main") -> str:
@@ -140,6 +145,87 @@ def groups_text(groups: list[dict]) -> str:
     return "; ".join(f"{g['group']} {g['verdict']}" + (f"/{g['basis']}" if g.get("basis") else "") for g in groups)
 
 
+def part(row: dict, p: dict | None) -> int:
+    """0: a rater disagreement, low confidence, cannot_judge or no challenge; 1: the labels differ only
+    between the two readings; 2: every label is the same."""
+    if row["challenger_disagrees"] or row["confidence"] == "low" or \
+            any(g["verdict"] == "cannot_judge" for g in (p or {}).get("groups", [])):
+        return 0
+    return 1 if row["look_first"] == "yes" else 2
+
+
+PARTS = ("Part A: the challenger disagrees or flags, or the proposer was unsure",
+         "Part B: both raters give the same verdicts; the label differs only between the two readings",
+         "Part C: both raters and both readings give the same label")
+
+
+def write_review(rating: Path, rows: list[dict], data: dict, props: dict, chals: dict) -> Path:
+    """decisions.csv for reading: per case both raters' verdicts side by side, part A first."""
+    sheet_of = {f.stem.split("_", 1)[1]: f.name for f in (rating / "sheets").glob("*.md")}
+    cases = {c["case"]: c for c in data["cases"]}
+    by_part = {i: [] for i in range(3)}
+    for r in rows:
+        by_part[part(r, props.get(r["case"]))].append(r)
+    lines = ["# Researcher review of the AI labels (protocol 9.5)", "",
+             "Written by `coupling_rating_combine.py` from the proposals and challenges; do not edit, it is "
+             "rewritten on every run. Decide every case in `decisions.csv`: `researcher_label` (main reading), "
+             "`researcher_label_strict` (strict reading) and, where you differ from the raters, "
+             "`researcher_note`. Use exactly one of: " + ", ".join(f"`{c}`" for c in
+             (REF, "no applicable operator", "missing operator", "weak operator", "unclear")) + ".", "",
+             "Main reading: every basis of `open` counts as open. Strict reading: only "
+             "`reference_contradicts_docstring` counts; any other `open` group counts as specified. "
+             "\"With the challenger's corrections\" uses the challenger's verdict where it answered `false`. "
+             "Line numbers (`G1-L3`) refer to the sheet named under each case; \"sheet lines 268-269\" in a "
+             "challenger answer are line numbers of `challenger_bundles/<same name>.md`.", "",
+             " · ".join(f"{PARTS[i].split(':')[0]}: {len(by_part[i])} cases" for i in range(3)), ""]
+    for i in range(3):
+        lines += [f"## {PARTS[i]}", ""]
+        for r in sorted(by_part[i], key=lambda r: (r["task"], int(r["case"]))):
+            k, case = int(r["case"]), cases[int(r["case"])]
+            p, c = props.get(k), chals.get(k)
+            lines += [f"### Case {k} · {r['task']} · sheet `sheets/{sheet_of.get(r['task'], '?')}`", "",
+                      f"Operator check: {r['rule_label']} · failing tests: {r['n_failing']}"
+                      + (f" · proposer confidence: {r['confidence']}" if r["confidence"] else ""), "",
+                      "| | main reading | strict reading |", "|---|---|---|",
+                      f"| proposer | {r['label_proposer_main']} | {r['label_proposer_strict']} |",
+                      f"| with the challenger's corrections | {r['label_challenger_main'] or '-'} | "
+                      f"{r['label_challenger_strict'] or '-'} |", ""]
+            if p is None:
+                lines += ["The fault fails no test on this pool, so there is nothing to rate.", ""]
+                continue
+            answers = {d["group"]: d for d in (c or {}).get("groups", [])}
+            for g, pg in zip(group_tests(case["tests"]), p["groups"]):
+                d = answers.get(g["group"])
+                verdict = pg["verdict"] + (f" / {pg['basis']}" if pg.get("basis") else "")
+                if d is None:
+                    said = "no challenge yet"
+                elif d["agree"] is True:
+                    said = "agrees"
+                elif d["agree"] == "flag":
+                    said = f"**flag**: {d['reason']}"
+                else:
+                    said = (f"**disagrees: {d['verdict']}" + (f" / {d['basis']}" if d.get("basis") else "")
+                            + f"**: {d['reason']}")
+                lines += [f"- **{g['group']}** · `{g['call']}` · {g['kind']} · {len(g['tests'])} test(s)",
+                          f"  - proposer: **{verdict}**: {pg['reason']}", f"  - challenger: {said}"]
+            if c is None:
+                csaid = "no challenge yet"
+            elif c["change_agree"]:
+                csaid = "agrees"
+            else:
+                csaid = f"**disagrees: {c['change']}**: {c.get('change_reason', '')}"
+            lines += [f"- **Change**: proposer **{p['change']}**: {p.get('change_reason', '')}",
+                      f"  - challenger: {csaid}"]
+            if p.get("notes"):
+                lines.append(f"- Proposer notes: {p['notes']}")
+            if c is not None and c.get("notes"):
+                lines.append(f"- Challenger notes: {c['notes']}")
+            lines.append("")
+    out = rating / "review.md"
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dir", type=Path, required=True, help="<run>/qualitative with failing_tests.json, ai_rating/")
@@ -157,7 +243,7 @@ def main() -> int:
                          **{f"label_{w}_{r}": "unclear" for w in ("proposer", "challenger") for r in READINGS},
                          "challenger_disagrees": "", "confidence": "", "look_first": "no",
                          "proposer_reasons": "the fault fails no test on this pool", "challenger_reasons": "",
-                         "researcher_label": "", "researcher_note": ""})
+                         **dict.fromkeys(RESEARCHER, "")})
             continue
         p, c = props.get(k), chals.get(k)
         if p is None:
@@ -185,7 +271,7 @@ def main() -> int:
                      + f" | change: {p.get('change_reason', '')}" + (f" | notes: {p['notes']}" if p.get("notes") else ""),
                      "challenger_reasons": " | ".join(f"{g['group']}: {g['reason']}" for g in c["groups"]
                                                       if g.get("reason")) if c is not None else "",
-                     "researcher_label": "", "researcher_note": ""})
+                     **dict.fromkeys(RESEARCHER, "")})
     unknown = (set(props) | set(chals)) - {c["case"] for c in data["cases"]}
     if unknown:
         errors.append(f"answers for cases not in failing_tests.json: {sorted(unknown)}")
@@ -196,15 +282,16 @@ def main() -> int:
     if out.exists():
         old = {int(r["case"]): r for r in csv.DictReader(open(out, encoding="utf-8-sig"))}
         for r in rows:                     # keep the researcher's decisions across reruns
-            r["researcher_label"] = old.get(r["case"], {}).get("researcher_label", "")
-            r["researcher_note"] = old.get(r["case"], {}).get("researcher_note", "")
+            for col in RESEARCHER:
+                r[col] = old.get(r["case"], {}).get(col, "")
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    for col in ("label_proposer_main", "label_proposer_strict", "label_challenger_main", "label_challenger_strict"):
+    for col in LABELS:
         print(col, dict(Counter(r[col] for r in rows)))
     print(f"wrote {out}: {len(rows)} cases, {sum(r['look_first'] == 'yes' for r in rows)} marked look_first")
+    print(f"wrote {write_review(rating, rows, data, props, chals)}")
     return 0
 
 

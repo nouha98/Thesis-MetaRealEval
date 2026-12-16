@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import coupling_failing_tests as ft  # noqa: E402
+import coupling_rating_bundle as bundle  # noqa: E402
 import coupling_operator_reach as reach  # noqa: E402
 import coupling_rating_combine as comb  # noqa: E402
 import coupling_rating_sheet as sheet  # noqa: E402
@@ -93,6 +94,8 @@ def test_label_rule_and_readings():
     assert comb.label([o("none_negative_empty")], "weak operator", "local") == comb.REF
     assert comb.label([o("none_negative_empty")], "weak operator", "local", "strict") == "weak operator"
     assert comb.label([o("reference_contradicts_docstring")], "manual", "local", "strict") == comb.REF
+    assert comb.label([o("no_stated_result")], "manual", "local") == comb.REF
+    assert comb.label([o("no_stated_result")], "manual", "local", "strict") == "unclear"
     assert comb.label([o("none_negative_empty"), s], "missing operator", "local") == "missing operator"
     assert comb.label([s], "manual", "redesign") == "no applicable operator"
     assert comb.label([s], "manual", "local") == "unclear"
@@ -133,6 +136,20 @@ def test_answers_are_checked_and_the_challenger_overrides_only_where_it_disagree
     assert comb.check_challenge(flag, groups) == ["G1: disagreement or flag without a reason"]
 
 
+def test_challenger_bundle_holds_everything_and_a_skeleton_the_combiner_accepts_once_filled():
+    groups = sheet.group_tests(TESTS)
+    proposal = [{"case": 7, "groups": [{"group": g["group"], "n_tests": len(g["tests"]), "verdict": "specified",
+                                        "basis": "", "reason": "r"} for g in groups],
+                 "change": "local", "change_reason": "", "confidence": "high", "notes": ""}]
+    text = bundle.bundle("CHALLENGER", "RATER", "SHEET", proposal)
+    assert text.index("CHALLENGER") < text.index("RATER") < text.index("SHEET") < text.index("# The proposal")
+    skel = bundle.skeleton(proposal)
+    for g in skel[0]["groups"]:
+        g["agree"] = True
+    skel[0]["change_agree"] = True
+    assert comb.check_challenge(skel[0], groups) == []
+
+
 def test_answers_must_be_one_json_array(tmp_path):
     (tmp_path / "a.json").write_text('{"case": 7, "groups": []}', encoding="utf-8")
     with pytest.raises(SystemExit, match="one JSON array"):
@@ -161,11 +178,16 @@ def test_end_to_end_sheet_and_combine(tmp_path):
     rows = {int(r["case"]): r for r in csv.DictReader(open(rating / "decisions.csv", encoding="utf-8"))}
     assert rows[7]["label_proposer_main"] == "unclear" and rows[7]["look_first"] == "yes"   # no challenge yet
     assert rows[1]["label_proposer_main"] == "unclear"
-    rows[7]["researcher_label"], rows[7]["researcher_note"] = "unclear", "checked"
+    review = (rating / "review.md").read_text(encoding="utf-8")
+    assert "### Case 7 · T · sheet `sheets/01_T.md`" in review and "no challenge yet" in review
+    assert review.index("## Part A") < review.index("### Case 7") < review.index("## Part B")
+    assert review.index("## Part C") < review.index("### Case 1 ")    # no failing test: nothing to rate
+    rows[7].update(researcher_label="unclear", researcher_label_strict="unclear", researcher_note="checked")
     with open(rating / "decisions.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[7]))
         w.writeheader()
         w.writerows(rows.values())
     assert comb.main() == 0                                          # a rerun keeps the researcher's columns
     again = {int(r["case"]): r for r in csv.DictReader(open(rating / "decisions.csv", encoding="utf-8"))}
-    assert (again[7]["researcher_label"], again[7]["researcher_note"]) == ("unclear", "checked")
+    assert [again[7][c] for c in comb.RESEARCHER] == ["unclear", "unclear", "checked"]
+    assert again[1]["researcher_label_strict"] == ""

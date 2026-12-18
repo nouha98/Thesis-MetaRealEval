@@ -107,10 +107,11 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 % rank-biserial (results_tier2_ext/witness/rq1_robustness.md, local): historical -0.747, supported -0.748,
 % primary -0.656, full trace -0.736, unresolved-as-survived -0.799 (excluded run: -0.740/-0.729/-0.622/-0.703/-0.791).
 % Write p < 0.001 where the table prints 0.000.
-% Explicit P verdicts (decisions 10.16, post hoc, 2026-12-18): rq1_robustness_explicit_p.{json,md} and
-% rq1_robustness_excluded_explicit_p.* from freia. Report the corrected rows NEXT TO the record; the
-% sentence "not an artefact of the historical filter" may only be written if the explicit-verdict primary
-% row keeps the conclusion (criteria of 10.12). The paragraph below is written; fill its \pending.
+% Explicit P verdicts (decisions 10.16, post hoc; result 2026-12-18, results_tier2_ext/witness/
+% rq1_robustness{,_excluded}_explicit_p.*): the paragraph and table below are WRITTEN. When the main
+% witness text is written: report the recorded rows AND the corrected rows with equal weight; by the 10.12
+% criteria the result changed in size (LLM primary groups +31%), not in direction; never write that the
+% gap persists "at a similar size" or that its size is robust to the historical filter.
 
 \paragraph{Groups without a kill verdict (post-hoc correction).}
 While checking the extension plan in December 2026, we found a gap in how the kill rates of the confirmed
@@ -129,9 +130,45 @@ result, if every P test timed out, or if the coupling run has no record of it. W
 stored and a new verdict, the two must agree. As a sensitivity, a filled kill that involves a timed-out
 test is counted as having no verdict. The rule and the outputs were written down before the analysis was
 run. The recorded result stays the pre-registered one, and the corrected rows are reported next to it.
-\pending{explicit-verdict rows from freia: number of filled groups per source, primary gap with and
-without the filled groups, timeout sensitivity, number of agreeing verdicts; then decide whether the RQ1
-finding can be called robust to the historical filter}
+
+The join worked as intended. Every fault group found its record in the coupling run, and on the 2,156
+groups that have both a stored and a new verdict, the two agree. All 119 filled groups (50 operator and
+69 LLM groups) survive P. This is what we expected, because they had passed the suite check of Stage~0.
+No filled verdict depends on a timeout, so the timeout sensitivity gives the same rows.
+\Cref{tab:rq1-explicit-p} shows the rows before and after.
+
+\begin{table}[htb]
+  \centering
+  \caption{RQ1 kill rates on witness-confirmed fault groups: with the stored verdicts only, as recorded,
+  and with every confirmed group counted (explicit P verdicts, post hoc). Gap = LLM minus operator kill
+  rate; $n$ = tasks with both kinds of fault; $p$ = paired Wilcoxon test on the per-task kill rates.
+  Unresolved$^{*}$: confirmed groups plus the unresolved ones, which are counted as survivors.}
+  \label{tab:rq1-explicit-p}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llrrrrl}
+    \hline
+    Population & Verdicts & Operator & LLM & Gap & $n$ & $p$ \\
+    \hline
+    Confirmed & recorded   & 294/392 (0.750) & 128/225 (0.569) & $-0.181$ & 64 & 0.001 \\
+              & all groups & 294/442 (0.665) & 128/294 (0.435) & $-0.230$ & 75 & $<0.001$ \\
+    Full trace & recorded   & 352/457 (0.770) & 160/273 (0.586) & $-0.184$ & 71 & $<0.001$ \\
+               & all groups & 352/520 (0.677) & 160/363 (0.441) & $-0.236$ & 82 & $<0.001$ \\
+    Unresolved$^{*}$ & recorded   & 294/605 (0.486) & 128/493 (0.260) & $-0.226$ & 94 & $<0.001$ \\
+                     & all groups & 294/655 (0.449) & 128/562 (0.228) & $-0.221$ & 97 & $<0.001$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+The direction of the gap and its significance do not change. Its size does. In the confirmed population
+the gap grows from $-0.181$ to $-0.230$, and the number of LLM groups from 225 to 294. For checks like
+this one we had fixed in advance that a count which changes by more than 20\% counts as a change in the
+result. So we report both rows and do not claim that the size of the gap is independent of the historical
+filter. The reason for the change is clear. The groups that the filter dropped are confirmed faults that
+P misses, and more of them are LLM faults (69 of the 119). The filter therefore made the gap look smaller,
+not larger. Without the three tasks affected by the generator bug, the picture is the same: the
+confirmed gap is $-0.218$ instead of $-0.168$ (73 tasks, $p < 0.001$). The populations that do not require
+a witness (historical and supported) do not change, because every group in them has a stored verdict.
 
 \subsection{Mutant-Fault Coupling}
 % Use the corrected run results_tier2_ext/coupling/full_v2 (decisions doc 9.9: generator bug fixed

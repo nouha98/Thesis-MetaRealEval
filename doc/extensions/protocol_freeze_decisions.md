@@ -446,6 +446,8 @@ Still to do before the results are final (all descriptive or qualitative; none c
 
 **Reading:** the RQ1 finding (LLM mutants are killed less often than operator mutants) is not an artefact of the historical equivalence filter: the gap persists, at a similar size, when only replayed, API-visible, valid-domain faults count, and in every sensitivity population. Wilcoxon p-values on paired per-task rates are in `rq1_robustness.json` (`wilcoxon_paired_task_rates`). The support restriction (98 of 351 tasks) is a stated limitation.
 
+*Note 2026-12-18 (10.16, post hoc):* the confirmed rows above leave out 119 confirmed groups (50 operator, 69 LLM) that the historical filter had called equivalent, because they have no stored kill verdict. With explicit P verdicts all 119 survive P, and the primary gap is −0.230 (75 paired tasks, p < 0.001) instead of −0.181. The gap therefore does not persist "at a similar size": it is larger once every confirmed group counts. That it exists does not depend on the filter. The rows above stay the record; the corrected rows and the reading are in 10.16.
+
 **Pre-registered RQ1 robustness primary (confirmatory hierarchy):** on primary confirmed groups the LLM − operator kill-rate gap is **−0.181, paired per-task Wilcoxon p = 0.001 (64 tasks)**; every population gives p ≤ 0.001 (historical −0.157, p < 0.001, 203 tasks). Effect sizes in the thesis use the paired rank-biserial (`rank_biserial_paired` in `rq1_robustness.json`, added 2026-11-24); the helper's Cliff's delta treats the lists as independent (−0.146 on the primary row) and is not used.
 
 **Generator-bug sensitivity for the RQ1 robustness result (written 2026-12-12, before it is run).** The witness pools of post_112, post_227 and post_295 were built with the bug of 9.9 (csn_54 is a development task and not in the full run). A rerun is not done, because the pools would also change for the reason in 9.10. Instead `analyze_rq1_witness.py --exclude RCE_post_snippet_112 RCE_post_snippet_227 RCE_post_snippet_295` recomputes all five populations without these tasks and writes `rq1_robustness_excluded.{json,md}`; the frozen `rq1_robustness.{json,md}` is not touched (regression test in `test_witness_full_run.py`). Both are reported: the original result on all tasks (primary −0.181, p = 0.001, 64 paired tasks) stays the record, and the sensitivity sits next to it. A conclusion "changes" by the criteria of 10.12.
@@ -1504,3 +1506,43 @@ Two analyses follow, in this order (Part A, then Part B). Both are post hoc and 
 - A conclusion "changes" by the criteria of 10.12. If it changes, the thesis reports both rows with equal weight and does not call the RQ1 finding robust to the historical filter.
 - The sentence "not an artefact of the historical filter" (§10 Reading and `evaluation.tex`) is checked against the explicit-verdict primary row and revised if needed.
 - RQ5 (10.12: not run) is reopened only after this result has been checked. That decision gets its own amendment (10.17).
+
+*Result (freia, 2026-12-18; `rq1_robustness_explicit_p.{json,md}` and `rq1_robustness_excluded_explicit_p.{json,md}`, copied to `results_tier2_ext/witness/`; authoritative witness and coupling runs).*
+
+*Checks.* All passed.
+- Join: every witness group has a coupling record (4,993 of 4,993; with `--exclude` 4,933 of 4,933).
+- Stored and coupling verdicts agree on all 2,156 groups that have both (2,108 with `--exclude`).
+- The stored-only rows equal the frozen `rq1_robustness.json` and `rq1_robustness_excluded.json` exactly (checked locally on the copied files).
+
+*Filled groups.*
+- Primary population: 119 groups without a stored verdict (50 operator, 69 LLM), all with historical reason `no_divergence`. This is the count of historically "equivalent" groups with a primary witness in §10.
+- **All 119 survive P**, as expected for groups that passed the Stage 0 suite veto.
+- No group was left without a verdict, and no filled verdict involves a timeout, so the timeout sensitivity equals the main rows.
+- Full trace: 153 filled (63 operator, 90 LLM), all survive. The historical and supported-historical rows do not change, because every group in them has a stored verdict.
+
+| population | verdicts | operator | LLM | gap | paired tasks | Wilcoxon p | paired rank-biserial |
+|---|---|---|---|---|---|---|---|
+| primary | recorded | 294/392 = 0.750 | 128/225 = 0.569 | −0.181 | 64 | 0.001 | −0.656 |
+| primary | explicit | 294/442 = 0.665 | 128/294 = 0.435 | **−0.230** | 75 | < 0.001 | −0.774 |
+| full trace | recorded | 352/457 = 0.770 | 160/273 = 0.586 | −0.184 | 71 | < 0.001 | −0.736 |
+| full trace | explicit | 352/520 = 0.677 | 160/363 = 0.441 | −0.236 | 82 | < 0.001 | −0.827 |
+| unresolved counted as survived | recorded | 294/605 = 0.486 | 128/493 = 0.260 | −0.226 | 94 | < 0.001 | −0.799 |
+| unresolved counted as survived | explicit | 294/655 = 0.449 | 128/562 = 0.228 | −0.221 | 97 | < 0.001 | −0.776 |
+
+Without the generator-bug tasks (348 tasks), recorded value in brackets:
+- primary −0.218 (−0.168), 73 (62) paired tasks, p < 0.001 (0.002), rank-biserial −0.755 (−0.622);
+- full trace −0.227 (−0.173), 79 (68) tasks;
+- unresolved counted as survived −0.220 (−0.226), 94 (91) tasks.
+
+*Criteria of 10.12.*
+- No test crosses the line: every population keeps its sign and has p < 0.001 (primary p = 1.9·10⁻⁶; with `--exclude` at most 5.2·10⁻⁶).
+- No model order is involved.
+- Counts: the LLM primary group count rises by 31% (225 → 294), the operator count by 13% (392 → 442), the paired tasks by 17% (64 → 75). The primary gap grows by 27% in size (−0.181 → −0.230). The LLM count is above 20%, so **by the criteria of 10.12 the result changes: in size, not in direction.**
+- Shares: the LLM primary kill rate falls below one half (0.569 → 0.435). No text says "more than half" about it.
+
+*Reading (as fixed above, before the run).*
+- The thesis reports both rows with equal weight and does not call the size of the RQ1 gap robust to the historical filter.
+- What holds: the direction and the significance of the gap do not depend on the filter.
+- What does not: its size. The filter made the gap look smaller. The groups it dropped are confirmed faults that P misses, and more of them are LLM faults (69 of the 119, against 225 of the 617 group–source entries with a stored verdict).
+- So the gap is not an artefact of the filter. But the §10 Reading "at a similar size" does not hold for the corrected rows; a note is added there.
+- `rq1_robustness.{json,md}` stays the pre-registered record. RQ1's own stored results (the historical population) are unchanged.

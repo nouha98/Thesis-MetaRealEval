@@ -1462,3 +1462,45 @@ Two analyses follow, in this order (Part A, then Part B). Both are post hoc and 
 - Script: `scripts/a3_spec_filter.py` (read-only; writes `results_tier2_ext/robustness/spec_filter.json`). If Part B is not run, it is recorded here as not run.
 
 **Five-run rerun audit: not done.** From `differential_admission.json` (per fold, `per_task.tests_removed`, checked 2026-12-12), every test that rule F drops lies on csn_53, csn_82, csn_142, post_219 or post_312. None lies on the two tasks with environment tags (csn_220, post_295; 10.11), and no test was dropped only because of a timeout (10.13). The grading already re-runs every timeout alone (10.5), and the validity execution screen re-ran every failure alone (10.11). A rerun audit would change no reported number. So rule F acts on over-specification, not on flaky tests.
+
+### 10.16 Explicit P verdicts for every fault group in the RQ1 robustness result (post hoc; written 2026-12-18, before it is run)
+
+**Why.** Found on 2026-12-17 while checking an external review of the rev. 2 extension plan.
+- `analyze_rq1_witness.analyse` takes a group's kill verdict from the stored RQ1 kill matrix and skips a group that has none.
+- The RQ1 kill matrix only ran the mutants that the historical filter called non-equivalent (`compute_kill_matrix_generic`). A group that the historical filter called equivalent therefore has no kill verdict, even when a witness confirmed it.
+- So these confirmed groups drop out of the primary, full-trace and bound rows of §10. The confirmed populations still depend on the historical filter, which is what they were meant to remove. §10 reports 119 historically "equivalent" groups with a primary witness; these are the expected cases. The run reports the exact count.
+- These groups passed the Stage 0 suite veto, so P did not fail them in that run (a timeout is not a veto). If most of them survive, both kill rates fall. How the gap moves depends on how they split between operator and LLM groups, which is only known from the freia files.
+
+**Source of the verdicts (nothing new is run).**
+- The coupling run `results_tier2_ext/coupling/full_v2` (§9) ran P on the representative of every frozen fault group of all 375 tasks, on both sides of the split and whatever its equivalence verdict. It used `run_suite`, the same call as RQ1 evaluate, and stored `p_outcomes` and `p_passed_all` for each group (`run_coupling._job`).
+- It uses the group ids of `fault_split_v1.json` and the same representative (the first runnable member) as the witness run.
+- Its technical report reproduces every stored kill verdict it could compare (`history_mutants_killed_reproduced` 2327/2327).
+
+**Rule.**
+- A group without a stored kill verdict takes **killed = not `p_passed_all`**. This is the RQ1 rule (`rq1/kill_rate._run_one_generic`), under which a test that times out counts as a kill.
+- A group gets no verdict, with a reason, when:
+  - `p_passed_all` is missing: the code is not runnable or P was not run (`no_p_outcome`), or the P run raised (`p_error`);
+  - P returned no test outcome at all (`no_p_tests`). `passed_all` is false on an empty run, so the RQ1 rule would call it a kill. This cannot happen on accepted tasks (each has ≥1 valid test), but an empty run is never read as a kill;
+  - every P test timed out (`whole_suite_timeout`; §9 treats this as machine load);
+  - the coupling run has no record of the group (`no_coupling_record`).
+
+  Such a group stays out of the rows, as before.
+- A group with both a stored and a coupling verdict must have the same verdict. The script stops on any disagreement.
+- *Join check:* the report gives how many witness groups find a coupling record (same task, same frozen group id) and lists the tasks with none. The script stops if no group joins (a wrong directory, or group ids from another interpreter, §3). Checked locally on the development pilot: in the 6 tasks the local coupling pilot covers, all 79 witness groups join, with no group on one side only.
+- *Sensitivity:* a filled kill where any P test timed out (`timeout_involved`) is counted as having no verdict.
+- Which groups belong to which of the five populations does not change. Only the verdicts are filled in.
+
+**Outputs.**
+- `scripts/analyze_rq1_witness.py --p-verdicts results_tier2_ext/coupling/full_v2` writes `rq1_robustness_explicit_p.{json,md}`. With `--exclude` (the generator-bug tasks of §10) it writes `rq1_robustness_excluded_explicit_p.{json,md}`. In this mode the frozen `rq1_robustness.*` and `rq1_robustness_excluded.*` are never written (regression test).
+- For each population and source:
+  - the rows with explicit verdicts;
+  - the rows of the timeout sensitivity;
+  - the stored-only rows, next to them;
+  - the groups that had no stored verdict: filled killed / filled survived / no verdict by reason, with their historical equivalence reasons.
+- The number of groups with both verdicts that were compared, and the disagreements (expected: none).
+
+**Reading.**
+- `rq1_robustness.{json,md}` (primary −0.181, p = 0.001, 64 paired tasks) stays the pre-registered record. The explicit-verdict rows are a post-hoc correction of its populations and are reported next to it.
+- A conclusion "changes" by the criteria of 10.12. If it changes, the thesis reports both rows with equal weight and does not call the RQ1 finding robust to the historical filter.
+- The sentence "not an artefact of the historical filter" (§10 Reading and `evaluation.tex`) is checked against the explicit-verdict primary row and revised if needed.
+- RQ5 (10.12: not run) is reopened only after this result has been checked. That decision gets its own amendment (10.17).

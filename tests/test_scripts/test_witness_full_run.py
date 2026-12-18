@@ -170,6 +170,145 @@ def test_rq1_exclude_tasks_writes_separate_files_and_rejects_unknown_ids(tmp_pat
         ar.main(["--witness", str(tmp_path), "--exclude", "T2", "RCE_typo"])
 
 
+# --- decisions 10.16: explicit P verdicts from the coupling run ----------------------------------
+
+def _wgroup(gid, source, killed, eq="divergent"):
+    member = {"record_id": f"{gid}-m", "equivalence": eq}
+    if killed is not None:                      # historically equivalent members carry no "killed" key
+        member["killed"] = killed
+    return {"group_id": gid, "source": source, "outcome": "distinguished", "level": "api_visible",
+            "domain": "valid", "replay": {"confirmed": True}, "members": [member]}
+
+
+def _prog(gid, passed, outcomes, **extra):
+    return {"kind": "mutant", "id": gid, "p_passed_all": passed, "p_outcomes": outcomes, **extra}
+
+
+def _explicit_fixture(tmp_path, agree=True):
+    """T1/T2 supported; every confirmed group is primary. Stored verdicts: op_k killed, op_k2 survived; all
+    other groups were historically equivalent, so they have none. Coupling: llm_fk killed, llm_fs survived,
+    op_to killed only with a timed-out test, op_wst whole-suite timeout, llm_err P error, llm_norec absent."""
+    wit, cpl = tmp_path / "wit", tmp_path / "cpl"
+    groups = {"T1": [_wgroup("op_k", "operator", True), _wgroup("llm_fk", "llm_whole", None, "no_divergence"),
+                     _wgroup("llm_fs", "llm_whole", None, "no_divergence"),
+                     _wgroup("op_to", "operator", None, "no_divergence")],
+              "T2": [_wgroup("op_wst", "operator", None, "no_divergence"),
+                     _wgroup("llm_err", "llm_whole", None, "no_divergence"),
+                     _wgroup("llm_norec", "llm_whole", None, "no_divergence"), _wgroup("op_k2", "operator", False)]}
+    progs = {"T1": [_prog("op_k", not agree, {"t0": "ordinary_fail"}),
+                    _prog("llm_fk", False, {"t0": "ordinary_fail", "t1": "ordinary_pass"}),
+                    _prog("llm_fs", True, {"t0": "ordinary_pass", "t1": "ordinary_pass"}),
+                    _prog("op_to", False, {"t0": "timeout", "t1": "ordinary_pass"}),
+                    {"kind": "solution", "id": "llm_fs", "p_passed_all": False, "p_outcomes": {"t0": "ordinary_fail"}}],
+             "T2": [_prog("op_wst", False, {"t0": "timeout", "t1": "timeout"}),
+                    _prog("llm_err", None, None, p_error="ManifestMissing: no gate verdicts"),
+                    _prog("op_k2", True, {"t0": "ordinary_pass"})]}
+    for t in groups:
+        (wit / t).mkdir(parents=True)
+        (cpl / t).mkdir(parents=True)
+        (wit / t / "witness.json").write_text(json.dumps({
+            "task": t, "gated": True, "contract": {"status": "accepted"}, "support": {"supported": True},
+            "groups": groups[t]}), encoding="utf-8")
+        (cpl / t / "detection.json").write_text(json.dumps({"task": t, "gated": True, "programs": progs[t]}),
+                                                encoding="utf-8")
+    return wit, cpl
+
+
+def test_rq1_p_verdict_rule():
+    import analyze_rq1_witness as ar
+    pv = ar.p_verdict
+    assert pv({"p_passed_all": False, "p_outcomes": {"a": "ordinary_fail", "b": "ordinary_pass"}}) == \
+        {"killed": True, "missing_reason": None, "timeout_involved": False}
+    assert pv({"p_passed_all": True, "p_outcomes": {"a": "ordinary_pass"}}) == \
+        {"killed": False, "missing_reason": None, "timeout_involved": False}
+    assert pv({"p_passed_all": False, "p_outcomes": {"a": "timeout", "b": "ordinary_pass"}}) == \
+        {"killed": True, "missing_reason": None, "timeout_involved": True}           # RQ1 rule: a timeout kills
+    assert pv({"p_passed_all": False, "p_outcomes": {"a": "timeout", "b": "timeout"}})["killed"] is None
+    assert pv({"p_passed_all": False, "p_outcomes": {"a": "timeout"}})["missing_reason"] == "whole_suite_timeout"
+    assert pv({"p_passed_all": None, "p_outcomes": None, "p_error": "x"})["missing_reason"] == "p_error"
+    assert pv({"p_passed_all": None, "p_outcomes": None})["missing_reason"] == "no_p_outcome"
+    assert pv({"p_passed_all": False, "p_outcomes": {}}) == \
+        {"killed": None, "missing_reason": "no_p_tests", "timeout_involved": False}  # empty run is never a kill
+
+
+def test_rq1_explicit_p_verdicts_fill_only_missing_verdicts_and_leave_frozen_files(tmp_path):
+    import analyze_rq1_witness as ar
+    wit, cpl = _explicit_fixture(tmp_path)
+    ar.main(["--witness", str(wit)])
+    frozen = {p.name: p.read_bytes() for p in wit.glob("rq1_robustness*")}
+    assert sorted(frozen) == ["rq1_robustness.json", "rq1_robustness.md"]
+    default = json.loads(frozen["rq1_robustness.json"])
+    assert list(default) == ["populations", "member_kill_disagreements", "per_task", "authoritative", "contracts",
+                             "excluded_tasks"]                                     # the default output has no new keys
+    assert "10.16" not in frozen["rq1_robustness.md"].decode("utf-8")
+
+    ar.main(["--witness", str(wit), "--p-verdicts", str(cpl)])
+    assert {p.name: p.read_bytes() for p in wit.glob("rq1_robustness.*")} == frozen   # frozen files untouched
+    res = json.loads((wit / "rq1_robustness_explicit_p.json").read_text(encoding="utf-8"))
+
+    def primary(key):
+        return {s: (res[key]["primary"][s]["killed"], res[key]["primary"][s]["groups"]) for s in ("operator", "llm_whole")}
+    assert primary("populations") == {"operator": (2, 3), "llm_whole": (1, 2)}     # op_to, llm_fk, llm_fs filled
+    assert primary("populations_timeout_sensitivity") == {"operator": (1, 2), "llm_whole": (1, 2)}   # op_to dropped
+    assert primary("populations_stored_only") == {"operator": (1, 2), "llm_whole": (0, 0)}
+    assert res["populations_stored_only"] == default["populations"]                # the recorded rows, unchanged
+    assert res["verdict_agreement"] == {"compared": 2, "disagreements": 0}         # op_k and op_k2
+    assert res["join"] == {"witness_groups": 8, "with_coupling_record": 7, "tasks_without_any_record": []}
+    nv = res["no_stored_verdict"]["primary"]
+    assert nv["operator"] == {"no_stored_verdict": 2, "filled_killed": 1, "filled_killed_timeout_involved": 1,
+                              "filled_survived": 0, "no_verdict": {"whole_suite_timeout": 1},
+                              "equivalence_reasons": {"no_divergence": 2}}
+    assert nv["llm_whole"] == {"no_stored_verdict": 4, "filled_killed": 1, "filled_killed_timeout_involved": 0,
+                               "filled_survived": 1, "no_verdict": {"no_coupling_record": 1, "p_error": 1},
+                               "equivalence_reasons": {"no_divergence": 4}}
+    assert res["no_stored_verdict"]["historical"]["operator"]["no_stored_verdict"] == 0
+    assert res["p_verdicts"]["coupling_tasks"] == 2 and res["p_verdicts"]["coupling_authoritative"] is True
+    md = (wit / "rq1_robustness_explicit_p.md").read_text(encoding="utf-8")
+    assert "explicit P verdicts (decisions 10.16)" in md and "## Groups with no stored kill verdict" in md
+    assert "| primary | n/a (0) | -0.167 (1) | 0.000 (1) |" in md                    # stored / explicit / timeout
+    assert "| primary | operator | 2 | 1 (1) | 0 | whole_suite_timeout 1 | no_divergence 2 |" in md
+
+
+def test_rq1_explicit_p_verdicts_stop_on_a_disagreement(tmp_path):
+    import analyze_rq1_witness as ar
+    wit, cpl = _explicit_fixture(tmp_path, agree=False)              # op_k: stored killed, coupling passes P
+    with pytest.raises(SystemExit, match="1 stored/coupling verdict disagreement"):
+        ar.main(["--witness", str(wit), "--p-verdicts", str(cpl)])
+    assert not (wit / "rq1_robustness_explicit_p.json").exists()
+
+
+def test_rq1_explicit_p_verdicts_with_exclude_write_the_combined_stem(tmp_path):
+    import analyze_rq1_witness as ar
+    wit, cpl = _explicit_fixture(tmp_path)
+    ar.main(["--witness", str(wit), "--exclude", "T2", "--p-verdicts", str(cpl)])
+    assert sorted(p.name for p in wit.glob("rq1_robustness*")) == ["rq1_robustness_excluded_explicit_p.json",
+                                                                   "rq1_robustness_excluded_explicit_p.md"]
+    res = json.loads((wit / "rq1_robustness_excluded_explicit_p.json").read_text(encoding="utf-8"))
+    assert res["excluded_tasks"] == ["T2"] and res["verdict_agreement"]["compared"] == 1
+    assert res["join"]["witness_groups"] == res["join"]["with_coupling_record"] == 4
+    prim = res["populations"]["primary"]
+    assert (prim["operator"]["killed"], prim["operator"]["groups"]) == (2, 2)
+    assert (prim["llm_whole"]["killed"], prim["llm_whole"]["groups"]) == (1, 2)
+    assert "tasks left out: T2" in (wit / "rq1_robustness_excluded_explicit_p.md").read_text(encoding="utf-8")
+
+
+def test_rq1_explicit_p_verdicts_guards(tmp_path):
+    import re
+
+    import analyze_rq1_witness as ar
+    with pytest.raises(SystemExit, match=re.escape("no */detection.json")):
+        ar.load_p_verdicts(tmp_path / "no_such_dir")
+    g = {"source": "operator", "outcome": "distinguished", "level": "api_visible", "domain": "valid",
+         "replay": {"confirmed": True}, "members": [{"equivalence": "no_divergence"}]}       # no group_id, no verdict
+    task = {"task": "T", "gated": True, "support": {"supported": True}, "groups": [g]}
+    with pytest.raises(SystemExit, match="without group_id"):
+        ar.analyse([task], {("T", "other"): ar.p_verdict({"p_passed_all": True, "p_outcomes": {"a": "ordinary_pass"}})})
+    assert ar.analyse([task])["populations"]["primary"]["operator"]["groups"] == 0   # the default path never needs it
+    with pytest.raises(SystemExit, match="no witness group has a coupling record"):  # wrong dir / other group ids
+        ar.analyse([{**task, "groups": [{**g, "group_id": "g1"}]}],
+                   {("T", "g2"): ar.p_verdict({"p_passed_all": True, "p_outcomes": {"a": "ordinary_pass"}})})
+
+
 def test_grade_hidden_failure_kinds():
     import grade_hidden as gh
     exc = ["exc", ["builtins.ValueError"]]

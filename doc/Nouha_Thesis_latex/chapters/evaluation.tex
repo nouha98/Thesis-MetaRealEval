@@ -107,6 +107,31 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 % rank-biserial (results_tier2_ext/witness/rq1_robustness.md, local): historical -0.747, supported -0.748,
 % primary -0.656, full trace -0.736, unresolved-as-survived -0.799 (excluded run: -0.740/-0.729/-0.622/-0.703/-0.791).
 % Write p < 0.001 where the table prints 0.000.
+% Explicit P verdicts (decisions 10.16, post hoc, 2026-12-18): rq1_robustness_explicit_p.{json,md} and
+% rq1_robustness_excluded_explicit_p.* from freia. Report the corrected rows NEXT TO the record; the
+% sentence "not an artefact of the historical filter" may only be written if the explicit-verdict primary
+% row keeps the conclusion (criteria of 10.12). The paragraph below is written; fill its \pending.
+
+\paragraph{Groups without a kill verdict (post-hoc correction).}
+While checking the extension plan in December 2026, we found a gap in how the kill rates of the confirmed
+populations are computed. A fault group's kill verdict comes from the stored RQ1 kill matrix, and that
+matrix was only computed for mutants that the historical equivalence filter called non-equivalent. A group
+that the historical filter called equivalent therefore has no kill verdict, even when the witness search
+confirmed it, and the analysis left such groups out. So the confirmed rows still depended on the
+historical filter, which is the very thing they were meant to remove. There are 119 historically
+``equivalent'' groups with a primary witness, and these are the groups we expect to be missing.
+
+The missing verdicts can be filled from a run that already exists. The coupling analysis below ran the
+benchmark tests P on every fault group of all 375 tasks, whatever its equivalence verdict, with the same
+test call as RQ1. A group without a stored verdict counts as killed if it fails P. This is the RQ1 rule,
+under which a test that times out also counts as a failure. A group gets no verdict if P produced no
+result, if every P test timed out, or if the coupling run has no record of it. Where a group has both a
+stored and a new verdict, the two must agree. As a sensitivity, a filled kill that involves a timed-out
+test is counted as having no verdict. The rule and the outputs were written down before the analysis was
+run. The recorded result stays the pre-registered one, and the corrected rows are reported next to it.
+\pending{explicit-verdict rows from freia: number of filled groups per source, primary gap with and
+without the filled groups, timeout sensitivity, number of agreeing verdicts; then decide whether the RQ1
+finding can be called robust to the historical filter}
 
 \subsection{Mutant-Fault Coupling}
 % Use the corrected run results_tier2_ext/coupling/full_v2 (decisions doc 9.9: generator bug fixed

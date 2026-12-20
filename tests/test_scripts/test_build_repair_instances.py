@@ -189,6 +189,11 @@ def test_run_task_wiring(monkeypatch):
     # a reference failure in the isolated check excludes the task
     monkeypatch.setattr(bri, "run_jobs", lambda c, t, cd, jobs, ts, w: [dict(F) if p == "reference" else dict(P) for p, _ in jobs])
     assert bri.run_task("T", task, cfg, groups, split, Path("."), det, None, {}, True, 1)["excluded"].startswith("the reference")
+    # a runner error (no outcome) stops the task loudly instead of excluding it
+    monkeypatch.setattr(bri, "run_jobs", lambda c, t, cd, jobs, ts, w: [{"outcome": "missing", "passed": False,
+                                                                       "error": "TypeError: boom"} for _ in jobs])
+    with pytest.raises(RuntimeError, match="no outcome.*boom"):
+        bri.run_task("T", task, cfg, groups, split, Path("."), det, None, {}, True, 1)
     det_c1 = {"programs": [{"kind": "reference", "id": "reference", "p_passed_all": False}]}
     assert "C1" in bri.run_task("T", task, cfg, groups, split, Path("."), det_c1, None, {}, True, 1)["excluded"]
 
@@ -252,3 +257,35 @@ def test_g_hidden_dedup_reference_check_and_tier(monkeypatch):
     monkeypatch.setattr(det, "primary_cells", lambda gctx, code: {"detect": ["gen:gen_3"], "masked": [], "import_error": False})
     bad_ref = bri.g_hidden("T", task, contract, False, 20261112, {"pool_size": 40, "max_calls": 6}, wit, {"g": "x"})
     assert bad_ref["supported"] is False and "reference" in bad_ref["reasons"][0]
+
+
+def test_isolated_runs_execute_for_real_with_the_exact_scoring(tmp_path, monkeypatch):
+    """Real pytest runs (no fake runner) on the adapter tests' synthetic corpus: the reference passes every
+    valid test alone; a wrong exception type is a kill although its outcome string is expected_exception."""
+    import gzip
+    import json
+    from meta_real_eval.benchmarks.realclasseval import RealClassEvalBenchmark
+    from tests.test_benchmarks.test_realclasseval_adapter import GATE_TESTS, _row
+    corpus, manifest = tmp_path / "corpus.jsonl.gz", tmp_path / "manifest.json"
+    with gzip.open(corpus, "wt", encoding="utf-8") as f:
+        f.write(json.dumps(_row("csn", 1)) + "\n")
+    manifest.write_text(json.dumps({"tasks": [{"task_id": "RealClassEval/csn/snippet_1", "split": "csn",
+                                               "status": "accepted", "task_index": 0, "tests": GATE_TESTS,
+                                               "scenarios": {"excluded": {}}}]}), encoding="utf-8")
+    bench = RealClassEvalBenchmark(corpus_path=corpus, manifest_path=manifest)
+    task = bench.load_tasks()[0]
+    ref = task.reference_code
+    codes = {"reference": ref,
+             "value": ref.replace('raise ValueError("negative")', 'raise KeyError("negative")'),
+             "type_only": ref.replace("        if n < 0:", '        if not isinstance(n, int):\n'
+                                      '            raise KeyError("type")\n        if n < 0:')}
+    monkeypatch.setattr(bri, "_init", lambda cfg, t, c, ts: bri._W.update(bench=bench, task=t, codes=c, timeout_s=ts))
+    valid = sorted(n for n, v in GATE_TESTS.items() if v["validity"] in bri.SUCCESS)
+    jobs = [(p, n) for p in codes for n in valid]
+    by = dict(zip(jobs, bri.run_jobs(None, task, codes, jobs, 30.0, workers=1)))
+    assert all(by[("reference", n)]["passed"] for n in valid)
+    assert all(r["outcome"] != "missing" for r in by.values())
+    assert not by[("value", "test_case_1")]["passed"] and by[("value", "test_case_0")]["passed"]
+    tc2 = by[("type_only", "test_case_2")]
+    assert tc2["outcome"] == "expected_exception" and not tc2["passed"]           # invisible in Phase 2
+    assert bri.classify_runs([tc2] * 5) == "kill"

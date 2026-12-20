@@ -1935,3 +1935,13 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
   - a mixed group is selected;
   - any task has an `error.txt`.
 - **Validation before §10.18:** I check 15 seeded main-tier instances of the evidence sheet by hand and compare the counts with Phase 2 (tasks gained and lost, killer classes). The simulation is re-run only if fewer than about 48 main-tier tasks remain (§14). The manifest stays a draft until the freeze.
+- **First freia run invalid (2026-12-20; no result used).**
+  - *Error:* a programming error in the build script. The one-test suite was built without its required `level` field, so every isolated run raised a `TypeError` inside the runner.
+  - *Effect:* the script recorded these runs as "missing", so every task failed the reference check and was excluded (348 of 348 C1 tasks, 0 instances).
+  - *Fixed before any rerun:*
+    1. the call itself;
+    2. a run without an outcome now stops the task with an `error.txt`, which `--combine` refuses, instead of excluding the task;
+    3. the reference outcomes are kept in the per-task file;
+    4. a test with real pytest runs on a synthetic task: the reference passes every valid test alone, and a wrong exception type is a kill although its string is `expected_exception`.
+  - The G_hidden path was also run for real on a development task (csn_12): 120 generated, 4 removed by deduplication, the reference not detected, and the stored pool serialisable.
+  - The outputs of the first run are deleted, and both jobs are rerun unchanged otherwise.

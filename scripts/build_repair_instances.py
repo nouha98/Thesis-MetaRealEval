@@ -183,8 +183,9 @@ def _run_one(job: tuple[str, str]) -> dict:
     from meta_real_eval.benchmarks.base import DegradedSuite
     prog, test = job
     try:
+        # level is only RQ4's label for a degraded suite; a one-test subset is not a degradation
         r = _W["bench"].run_suite(_W["task"], _W["codes"][prog], _W["timeout_s"],
-                                  suite=DegradedSuite(subset=frozenset({test})))
+                                  suite=DegradedSuite(level=0.0, subset=frozenset({test})))
     except Exception as exc:                                    # runner failure: never a kill
         return {"outcome": "missing", "passed": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
     o = r.outcomes.get(test)
@@ -295,11 +296,14 @@ def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsetti
     jobs = [("reference", t) for t in names for _ in range(N_REF_RUNS)] + \
            [(g, t) for g in cand for t in names for _ in range(N_RUNS)]
     res = run_jobs(cfg, task, codes, jobs, timeout_s, workers)
+    errors = [r for r in res if r["outcome"] == "missing"]
+    if errors:                          # an infrastructure failure must stop the task, never exclude it
+        raise RuntimeError(f"{len(errors)} of {len(res)} runs have no outcome, e.g. {errors[0].get('error')}")
     runs: dict = {}
     for (prog, t), r in zip(jobs, res):
         runs.setdefault(prog, {}).setdefault(t, []).append(r)
     ref_bad = sorted(t for t, rs in runs.get("reference", {}).items() if not all(r["passed"] for r in rs))
-    out["reference_check"] = {"runs": N_REF_RUNS, "failing_tests": ref_bad}
+    out["reference_check"] = {"runs": N_REF_RUNS, "failing_tests": ref_bad, "outcomes": runs.get("reference", {})}
     if ref_bad:
         return {**out, "excluded": "the reference fails a gate-valid test run alone"}
     unit_of, skel_of, _ = test_units(task.test_code, names)

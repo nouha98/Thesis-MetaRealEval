@@ -82,18 +82,19 @@ benchmark as a whole.
 The model gets the faulty class with its docstrings, the code of the V tests, and the failure messages of
 the V tests on the faulty class. For a test that expects an exception, the message names the expected
 and the raised exception type, because the test code does not always state it. It is told that the class contains one bug and asked for the complete
-corrected class. It never sees P, the reference or the hidden inputs. All arms start from the same first
-answer and then get four more calls:
+corrected class. It never sees P, the reference or the hidden inputs. Arms A and B start from the same
+first answer and then get up to four more calls each:
 \begin{itemize}
   \item \emph{Iterative repair (A):} each new call shows the latest answer and the failure messages of
     the V tests on it.
   \item \emph{Repeated sampling (B):} each new call is an independent answer to the first prompt.
   \item \emph{Regeneration (C):} the model gets the class skeleton with its docstrings and the same V
-    tests, but not the faulty class, and answers five times independently. Comparing B with C shows how
+    tests, but not the faulty class, and answers up to five times independently. Comparing B with C shows how
     much the model uses the faulty code, that is, whether it repairs or writes the class anew.
 \end{itemize}
 In every arm, the answer that is graded is the first one that passes all V tests, or else the one that
-passes the most. The three models use the same settings as in RQ2. By default, each instance is run
+passes the most. An arm therefore stops as soon as an answer passes all V tests; the calls it does not
+need are counted as unused budget. The three models use the same settings as in RQ2. By default, each instance is run
 three times per model, and all arms of one run are served by the same model server.
 
 \paragraph{Grading.}

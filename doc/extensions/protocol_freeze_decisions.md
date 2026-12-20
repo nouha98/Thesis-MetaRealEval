@@ -1994,3 +1994,55 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
   - *Why it matters:* these are bare `xfail(strict=True)` tests. The expected type is not in the test code; the benchmark takes it from the gate (`ref_exc_type`), and pytest reports such a test as XFAIL. Raw pytest output would show these instances no failure at all.
   - *Rule:* the V feedback (§3) therefore states, for an exception-oracle test that fails, the expected exception type and the type raised, or that nothing was raised (`unexpected_pass`).
   - *Not a leak:* the expected type is part of the test's oracle, like the literal of an assertion, and not reference code. So §3's "never in a prompt" list is unaffected, and the leak scan must not flag it.
+
+#### 17. Phase 4: the repair code (written 2026-12-20, before any model call)
+
+*Files:*
+- `src/meta_real_eval/repair/loop.py`: benchmark-agnostic. `repair` is added to the guarded packages of `tests/test_architecture.py`.
+- `src/meta_real_eval/benchmarks/realclasseval_repair.py`.
+- `scripts/run_repair.py` (`render`, `run`) and `scripts/grade_repair.py` (`freeze`, `grade`, `summary`).
+- `scripts/slurm/submit_grade_repair.sh`.
+- The vLLM models run through `launch_vllm_generate.sh ... --max-model-len 98304 --run "scripts/run_repair.py run ..."`; gemma uses the gateway.
+
+*Tests:*
+- `tests/test_repair/test_loop.py`: the loop with a fake model;
+- `tests/test_repair/test_realclasseval_repair.py`: real pytest runs, including an end-to-end `render` and `grade` on a synthetic task;
+- `tests/test_scripts/test_run_repair.py`.
+
+The choices below fill what §3–§7 leave open.
+
+- **Texts.**
+  - One system text for all arms. Fixed first-prompt, A follow-up and C templates; the §3 instruction for A and B.
+  - C's instruction is "Return the complete module in one ```python block.", without the bug statement, because C sees no buggy code.
+  - The run manifest records the files that hold the texts.
+- **Feedback.**
+  - A count line, then at most 5 failing V tests in name order, each as `--- name (fails) ---`.
+  - Each block holds the `E` lines and `file:line` lines of that test's isolated pytest output, with paths cut to file names and memory addresses masked. At most 2,000 characters per test and 8,000 in total; further failing tests are listed by name.
+  - Exception-oracle failures are stated with their types (§16). A timeout is "the test timed out".
+- **Early stop.** An arm stops at its first V-passing candidate, which is its submission by §5. A V-pass at the shared call 1 ends both arms. Calls not made are unused budget and are reported in the cost and in the curves over calls.
+- **A's history.** The latest candidate is shown as code only (the extracted module, no reasoning or prose), or as "(no ```python block)" after a format error.
+- **Code extraction.** RealClassEval's `extract_class_module`, as in RQ2: a block that defines the class. A failure is a format error and uses a call.
+- **Rendering.** The first prompts (and the C prompts) are rendered once, by `render`, stored and leak-scanned before any model call, so every model gets byte-identical first prompts. `render` stops on:
+  - any leak hit;
+  - a buggy module that passes V (no-op check);
+  - a rendered prompt above the Phase 3 upper bound.
+- **Leak scan.**
+  - Only harness-written text is scanned; model-written code in A's history is not a leak.
+  - P names are matched as whole words. P bodies, G scenarios and reference-side lines are matched as whole lines: a substring rule falsely matched a buggy line that extends a reference line (`x += n + 1` against `x += n`), as the end-to-end test showed.
+- **Keys.**
+  - Seeds as in §4, with the arm labels `shared`, `A`, `B` and `C`. The instance key of a C unit is `<task>/C`.
+  - Unit order: `sha256(seed|rq5|order|model|kind|instance|run)`.
+  - Arm order within a unit: `sha256(seed|rq5|arms|instance|model|run)` mod 2, where 0 means A first.
+- **Resume.** A unit file is written atomically when the unit is complete; existing files are skipped, and the response cache replays finished calls.
+- **Errors.** A transport error that remains after the client's own retries uses the call (empty answer). An HTTP 400 context error triggers the overflow rule.
+- **Sampling.** Profiled models use their model-card sampling, as in RQ2; the temperature fallback is `rq2.temperature`. `max_tokens` is 65,536.
+- **Public runner.** Each V test runs alone in its own process, from the V-only file. There is no timeout re-run in the loop; the feedback says that the test timed out.
+- **Grading.**
+  - `freeze` records the sha256 of every unit and prompt file; `grade` refuses if any file was added, removed or changed.
+  - Each distinct code is graded once per instance.
+  - Canary rule: a submission is tampered if the failing canary passes or the passing canary fails as `ordinary_fail`. An import error that turns both canaries into errors is not tampering.
+  - G replays the stored pool after its sha256 is checked against the manifest. D is descriptive.
+  - Also recorded: exact restoration; patch locality (whether every change lies inside the innermost functions that the fault touches); gaming flags (only what the submission adds relative to the buggy module).
+  - `summary` prints only validity (G5b) and cost per call (G5c), never an arm's result.
+- **G5a evidence** (fake model): success at call 1 with a shared call, repair through feedback with bounded history, invalid output, budget stop, no submission, context overflow at call 1 and later, keyed arm order, label independence of the prompts, seeds (distinct, re-drawn on an RQ2 seed), resume (finished units are not re-run), the leak scan, the feedback limits and exception types, adapter conformance with real runs, and the tamper rule.
+- **Still to write before §10.18:** `analyze_rq5.py` (the endpoints of §8), tested on fake data.

@@ -1894,3 +1894,44 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
 - *Decision by the rule:* **m = 1, R = 3**, the start design. It meets the target in every cell. The half-width grows with 1/√T, so the worst cell would still meet the target with about 48 main-tier tasks (140 × (0.0234 / 0.04)²). The decision is re-checked only if Phase 3 leaves fewer.
 - Precision does not bind; the cost ceiling decides after the pilot (G5c). The first cost cut in §9, R 3 → 2, would still meet the target in every cell.
 - *Robustness.* The §9 model has no task-level random effect on the A − B difference itself. Taking the worst cell of m = 1, R = 3, an extra between-task SD of the true difference of up to about 0.23 would still keep the half-width within 0.04.
+
+#### 15. Phase 3: how the instances are built (written 2026-12-20, before any Phase 3 run)
+
+`scripts/build_repair_instances.py` (CPU array job `scripts/slurm/submit_repair_instances.sh`, then `--combine`; tests in `tests/test_scripts/test_build_repair_instances.py`). No model is called and no repair outcome is computed. The development tasks are built with the same rules for the pilot. The details below fix what §2, §6 and §14 leave open.
+
+- **Tasks.** C1 as in §1 (the reference passes P in the coupling run). Then a **reference check**: every gate-valid test runs alone twice on the reference and must pass both times; otherwise the task is excluded and counted.
+- **Exact killers** (§14 correction 2).
+  - *Which groups:* every runnable non-mixed group whose coupling run did not pass P. A whole-suite timeout has no verdict and stays out.
+  - *How:* every gate-valid test runs alone, 5 times, with the benchmark's exact scoring (`run_suite` on a one-test subset).
+  - *Class per test:* kill (all 5 runs fail, none by timeout), pass, timeout, flaky (anything mixed) or missing (no outcome from the runner). Only kill makes a killer.
+  - *Timeouts:* a timed-out run is re-run once alone and the re-run counts, the same policy as grading (§6).
+  - Groups that passed P keep "no killer", because they passed every valid test under the exact scoring.
+- **Keys** (seed 20261112, the extension seed):
+  - split: `sha256(seed|rq5|task|group|unit)`;
+  - starting side of the non-killer units: `sha256(seed|rq5|task|group|start)` mod 2, where 0 means V first;
+  - selection: the lowest `sha256(seed|rq5|task|group|select)` among the eligible groups of each (tier, source) of a task;
+  - arm C: the lowest `sha256(seed|rq5|task|group|arm_c)` among the task's selected main-tier instances.
+  - Single-tier instances are selected by the same rule, and run only if the ceiling allows (§9).
+- **Covariates.**
+  - *P strength:* the share of the task's other non-mixed groups with a P verdict that at least one stable killer in P kills. It is undefined if there is no other group.
+  - *P-informative:* some stored program passes V and fails P.
+    - Fault groups use the exact classes: every V test is pass and at least one P test is kill.
+    - RQ2 solution groups use outcome strings: every V test succeeds by its string and at least one P test fails by its string, timeouts aside. A wrong exception type is invisible there, so the flag can miss cases.
+  - *Visibility:* the share of V tests that are stable killers. A *crash fault* is one where every valid test is a stable killer.
+- **Size rule** (§1). The estimate is (buggy module + V test file + 8,000 characters of feedback + 2,000 characters of instructions) / 3. An instance above 20,000 is excluded. This is an upper bound of the real first prompt; Phase 4 checks that the rendered prompt stays within it.
+- **G_hidden** (§6).
+  - *Generation:* in the build process, Hypothesis's local constants are turned off (§9.10, `freeze_hypothesis_constants`). The pool is generated once and stored with its reference traces in the per-task file, and the manifest records its sha256. Grading replays the stored pool and never regenerates it.
+  - *Deduplication*, by the step sources after materialisation, with the test's module alias normalised:
+    - exact: the P scenarios and the witnesses stored in `witness.json` (the scenarios that confirmed the faults);
+    - approximate: the regenerated witness (+0, settings from the witness run manifest), coupling (+1) and A2 pools. By §9.10 a regenerated pool can differ from the one used then, so exact disjointness from those pools is not claimed.
+  - *Reference check:* `primary_cells` of the reference on the kept pool must detect nothing; otherwise the task has no G.
+  - *G tier:* G-strong if `primary_cells` (two runs) detects at least one cell on the starting fault. Masked cells are counted.
+- **Development tasks.** Witness records exist only for the evaluation tasks (witness full run). So development instances have no D3 status and no exact witness deduplication; post_4 is excluded by C1 (§14).
+- **`--combine`** writes the draft manifest `repair_instances_v1.draft.json`, `instances_report.md` and `evidence_sheet.md`. It stops if:
+  - V and P do not partition the valid tests;
+  - a test unit is split across V and P;
+  - a main-tier instance lacks a killer in V or in P;
+  - a single-tier killer is not in V only;
+  - a mixed group is selected;
+  - any task has an `error.txt`.
+- **Validation before §10.18:** I check 15 seeded main-tier instances of the evidence sheet by hand and compare the counts with Phase 2 (tasks gained and lost, killer classes). The simulation is re-run only if fewer than about 48 main-tier tasks remain (§14). The manifest stays a draft until the freeze.

@@ -1865,11 +1865,11 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
      - at least 20 of the 69 tasks with no killed group certainly have a killed group;
      - at most 74 more tasks could reach the main tier;
      - at most 493 more groups could have ≥2 killer units.
-   - The Phase 2 counts of C3, C4 and the projected instances are therefore lower bounds.
+   - The Phase 2 counts of C3, C4 and the projected instances therefore miss these kills. They are not strict lower bounds, because the 5-run check of Phase 3 can also remove kills that do not reproduce. Few such kills are expected: the coupling run reproduced all 2,327 stored mutant kill verdicts (§10.16).
    - *Consequence for Phase 3* (amends §2). Phase 3 re-runs every gate-valid P test, not only the candidate killers, alone and 5 times with the exact scoring. It does so on every runnable non-mixed group of a C1 task whose coupling run did not pass P (`p_passed_all` false): 1,293 groups (896 operator, 397 LLM), of which 1,162 show a killer, 125 are type-only and 6 are timeout-only.
      - A group that passed P already passed every valid test under the exact scoring, so it keeps "no killer".
      - Whole-suite-timeout groups stay excluded, because a timeout is never a kill.
-   - *Consequence for the simulation* (§9). It runs with the Phase 2 counts. More tasks can only narrow the interval, so if the target is met with these counts the decision stands. If not, the simulation is re-run with the Phase 3 counts before the decision.
+   - *Consequence for the simulation* (§9). It runs with the Phase 2 counts. If Phase 3 changes the main-tier count so much that the margin below no longer holds, the simulation is re-run with the Phase 3 counts before the decision.
 
 **Serving preflight** (early warning for G5c; login node; estimates, not measurements). Both models report PREFLIGHT_PASSED at `--max-model-len` 98,304 on their planned GPUs.
 - qwen38 (bf16, 2 GPUs, TP 2): weights 51.7 GiB; estimated headroom 92.3 GiB against at most 24.0 GiB of KV cache for one full-length sequence.
@@ -1891,6 +1891,6 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
 | 2 | 3 | 266 | 0.013 | 0.020 | 100% |
 | 2 | 4 | 266 | 0.011 | 0.017 | 100% |
 
-- *Decision by the rule:* **m = 1, R = 3**, the start design. It meets the target in every cell, so the decision stands with the exact Phase 3 counts too, which can only be larger (§14 correction 2).
+- *Decision by the rule:* **m = 1, R = 3**, the start design. It meets the target in every cell. The half-width grows with 1/√T, so the worst cell would still meet the target with about 48 main-tier tasks (140 × (0.0234 / 0.04)²). The decision is re-checked only if Phase 3 leaves fewer.
 - Precision does not bind; the cost ceiling decides after the pilot (G5c). The first cost cut in §9, R 3 → 2, would still meet the target in every cell.
 - *Robustness.* The §9 model has no task-level random effect on the A − B difference itself. Taking the worst cell of m = 1, R = 3, an extra between-task SD of the true difference of up to about 0.23 would still keep the half-width within 0.04.

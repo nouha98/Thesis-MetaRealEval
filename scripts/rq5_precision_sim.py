@@ -12,8 +12,8 @@ Data model per instance-run, on the logit scale: eta = u_task + v_instance + gam
 v ~ N(0, sd_inst^2) and fixed model effects GAMMA. The shared call 1 passes with logistic(a1 + eta). If it fails,
 B passes in calls 2-5 with logistic(aB + eta) and A with logistic(aA + eta), independently given eta. The intercepts
 are calibrated so that the marginal rates equal the grid values: p1, qB and qB + delta. Y = call 1 passes or the
-arm passes later. The Phase 2 counts are lower bounds (10.17 §14), so a design that meets the target here meets it
-with the exact counts too.
+arm passes later. The Phase 2 counts are not final (10.17 §14): Phase 3 can add exception-type kills and drop kills
+that do not reproduce, so the decision is re-checked if the main tier changes beyond the margin.
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ def run_grid(counts_by_m: dict[int, list[int]], n_rep: int = N_REP, seed: int = 
 
 def report_lines(res: dict) -> list[str]:
     lines = [f"# RQ5 precision simulation (decisions 10.17 §9)", "",
-             f"*{res['tasks']} main-tier tasks (Phase 2 counts, lower bounds); {N_REP} simulated studies per cell; "
+             f"*{res['tasks']} main-tier tasks (Phase 2 counts, not final); {N_REP} simulated studies per cell; "
              f"{LEVEL:.0%} task-cluster percentile bootstrap, B = {B_BOOT}; seed {SEED}; model effects {GAMMA} "
              f"(logit); target half-width <= {TARGET}.*", "",
              f"Grid: p1 {P1}, qB {QB}, delta {DELTA}, task SD {SD_TASK}, instance SD {SD_INST} "

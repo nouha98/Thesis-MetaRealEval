@@ -69,9 +69,10 @@ A first count from the stored test outcomes of the coupling run gives the size o
 tasks drop out because their reference fails one of the benchmark tests in that run. Of the remaining 348
 tasks, 140 have at least one fault that two separate tests reveal. With one fault per kind this gives 176
 instances, mostly operator mutants, because LLM faults are rarely revealed by two separate tests. These
-numbers are lower bounds. The stored outcomes do not show which exception a test received, so a test that
-fails only because the faulty class raises the wrong type of exception is missed. When the instances are
-built, all tests are run again on every fault that failed a benchmark test, which gives the exact count.
+numbers are not final. The stored outcomes do not show which exception a test received, so a test that
+fails only because the faulty class raises the wrong type of exception is missed. In the other direction,
+a failing test counts only if it fails in five out of five runs. When the instances are built, all tests
+are run again on every fault that failed a benchmark test, which gives the exact count.
 The tasks with such faults have more tests and more often a reviewed input contract than the other tasks.
 RQ5 therefore speaks about classes whose fault at least two tests can reveal, not about the benchmark as
 a whole.

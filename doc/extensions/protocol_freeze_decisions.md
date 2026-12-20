@@ -1546,3 +1546,278 @@ Without the generator-bug tasks (348 tasks), recorded value in brackets:
 - What does not: its size. The filter made the gap look smaller. The groups it dropped are confirmed faults that P misses, and more of them are LLM faults (69 of the 119, against 225 of the 617 group–source entries with a stored verdict).
 - So the gap is not an artefact of the filter. But the §10 Reading "at a similar size" does not hold for the corrected rows; a note is added there.
 - `rq1_robustness.{json,md}` stays the pre-registered record. RQ1's own stored results (the historical population) are unchanged.
+
+### 10.17 RQ5 pre-pilot protocol: repair of seeded faults (written 2026-12-18; adopted 2026-12-20, before any RQ5 data exists)
+
+*Status:* **adopted by the author on 2026-12-20**, with the decisions in §13. At adoption nothing for RQ5 had been built or run. §12 records the design review behind it. The draft of 2026-12-18 was changed before adoption only as listed in §13 (the near-duplicate diagnostic, P-informative stated as a sensitivity only, the serving and cost gate G5c, and the Phase 2 checks). Later changes are dated amendments.
+
+**Why RQ5 is reopened.** 10.12 recorded RQ5 (repair vs resampling) as not run, because grading with H adds almost nothing beyond P on the completions. This design does not use H. For a seeded fault, the intended behaviour is the reference by construction, so a repair can be graded against held-out benchmark tests that also reveal the fault. 10.12 stays as written. This is a new design, not a rerun of the old one.
+
+**Question.** Under matched budgets, does iterative repair from the public tests V pass the restoration checks more often than repeated one-shot repair?
+- The checks are V ∧ held-out P, where P also reveals the fault, plus G_hidden on tasks with a reviewed contract.
+- The claim covers repair of *known, test-detectable seeded faults* in RealClassEval classes. Success is worded as "passes the bounded restoration checks", never "correct".
+
+#### 1. Unit and population
+
+- **Unit:** an instance = (task, fault group). Fault groups come from `fault_split_v1.json`, both sides of the split, with runnable code. Mixed groups (24) are excluded and reported. Sources: `operator` and `llm_whole`.
+- **Tasks:** the 351 evaluation tasks. The 24 development tasks are used only for the dry run and the pilot. The H audit reservation does not apply, because H is not used.
+- **Excluded tasks** (each counted in the funnel):
+  - the reference fails a P test in the coupling run (`reference_rows`: csn_263, csn_36, post_358, post_4);
+  - no runnable non-mixed fault group.
+- **Excluded instances, by size only (outcome-free):** the first prompt (§3) is longer than 20,000 tokens, estimated as characters / 3 (in the corpus, reference classes are at most 29.6k characters and test files at most 154k). This keeps arm A's bounded prompt within the serving budget (§4). The count is reported.
+
+#### 2. Admission, tiers and the V/P split
+
+- **Killer:** a gate-valid P test that passes on the reference and does not succeed on the buggy code, under the benchmark's scoring (behavioural: `ordinary_pass`; exception oracle: the expected exception of the reference's type). A timeout is never a kill.
+  - Phase 2 reads candidate killers from the coupling `p_outcomes`. These are outcome strings without the exception type, so the counts there are approximate.
+  - Phase 3 re-runs every candidate killer alone, 5 times, with the exact scoring. It counts only if all 5 runs kill; otherwise it is a "flaky kill".
+- **Test units.** Before splitting, gate-valid tests whose bodies are identical after normalisation are merged into one unit. Normalisation is `ast.unparse` of the function body, with the function name removed. A unit goes wholly to V or wholly to P, so the same test never sits on both sides.
+- **Split** (per instance, keyed by `sha256(20261112|rq5|task|group|unit)`):
+  - killer units are ordered by the key; V gets ⌊k/2⌋ and P gets ⌈k/2⌉;
+  - the other units alternate, starting from a keyed side;
+  - frozen in the instance manifest.
+- **Main tier:** ≥2 stable killer units, so both V and P contain a killer.
+- **Single-killer tier:** exactly 1 stable killer unit, which goes to V. It is never pooled with the main tier (§7, §8).
+- **G tiers** (both tiers):
+  - G-strong: supported task, and G_hidden detects the starting fault;
+  - G-standard: supported task, G_hidden does not detect it;
+  - no-G: unsupported task.
+- **Instance cap:** ≤1 group per source per task (default). It is chosen by keyed hash among the eligible groups. It is raised to 2 only by the rule in §9.
+- **Recorded per instance** (covariates, never selection criteria):
+  - P strength: the share of the task's other runnable groups that P kills;
+  - P-informative flag (§12.1). It is a sensitivity analysis only (§8), **never an admission criterion**;
+  - near-duplicate diagnostic. Each killer unit is reduced to its *call skeleton*: the normalised body with every constant replaced by one placeholder. The instance is *structurally distinct* if at least one P killer unit has a skeleton that no V killer unit has. Otherwise every P killer repeats a V killer with other literal values. This is reported per instance, by tier, and against the P-informative flag. It is a diagnostic, not a criterion and not a separate analysis. Phase 2 already reports, per group, how many distinct skeletons its killer units have;
+  - fault visibility: the share of V tests the buggy code fails, and whether it fails every test (crash fault);
+  - D3 status, split side, stratum (csn / post_cut-off);
+  - the member models of LLM groups;
+  - class size; numbers of V and P tests.
+
+#### 3. What the agent sees
+
+- **Whitelist renderer.** The first prompt contains:
+  - the system instruction;
+  - the buggy module (the full source, with its docstrings);
+  - the V test code (only the V test functions, with the file header);
+  - the pytest failure summary of the V tests on the buggy code (≤5 failing tests, ≤2,000 characters each, ≤8,000 in total; assertion messages only, no captured stdout);
+  - the instruction: "The class contains one bug. Return the complete corrected module in one ```python block."
+- **Never in a prompt:** P (names or code), G_hidden scenarios, the reference, the reference side of the fault diff (`-U0`), or any other instance's material. Every stored prompt is scanned for these before grading.
+- **Public runner.** During the loop, V runs on a candidate with a test file that holds only the V tests, each test in its own process. P is never written to disk while a candidate runs, so candidate code cannot read it and print it into the feedback.
+
+#### 4. Arms and budget
+
+- **Shared call 1.** One request on the first prompt. Its response is call 1 of both A and B. It is the same response object; there is no second request.
+- **A, iterative (k = 5 calls).** Bounded history. Call j sees the first prompt, the latest candidate (code only, reasoning stripped) with its V feedback in the format of §3, and one line per earlier attempt (failing V test names and counts). The prompt size is therefore about the first prompt plus one candidate plus 8,000 characters, whatever j is.
+- **B, repeated one-shot (k = 5 calls).** Calls 2–5 are independent samples of the first prompt with distinct seeds. They see no feedback.
+- **C, regenerate (k = 5 calls).** The prompt is the class skeleton with its docstrings (as in RQ2) plus the same V test code, and the same instruction to return the complete module. It sees no buggy code and no failure output. There are 5 independent samples, selected by V in the same way as B.
+  - C differs from B in the starting program and, because C has no program to run V on, in the failure output (C sees the same V code, including its expected literals). So B − C measures how much the agent uses the buggy code and its failure output (repair vs generation).
+  - C runs on one main-tier instance per task, chosen by keyed hash, for all models and runs.
+- **Equal rules in every arm:** each call yields one candidate and one V run. A format error (no code block) uses a call. The system prompt, sampling and `max_tokens` (65,536, as in RQ2) are the same for all arms.
+- **Models:** the 3-model panel with model-card sampling and per-request seeds.
+  - Seeds = `sha256(20261112|rq5|instance|model|run|arm|call)` mod 2³¹, re-drawn on a collision with an RQ2 seed.
+  - Distinct seeds also prevent gateway cache hits.
+  - Responses go to a separate cache directory (as for A3).
+- **Context.** vLLM models are served with `--max-model-len` ≥ 98,304, which leaves a prompt budget of 32,768 tokens. The pilot checks the context of the gemma gateway.
+  - If a model cannot be served with this context, that is a recorded deviation, and the overflow rule applies.
+  - *Overflow rule:* if a prompt still does not fit, the run stops, and the remaining calls count as used and are recorded per arm.
+- **Same server, interleaved.** All arms of one (instance, model, run) run in the same server session, in a keyed random order, so drift in serving affects all arms alike.
+- **Runs:** R = 3 per (instance, model), unless the rule in §9 changes it.
+
+#### 5. Selection and outcome
+
+- **Submission** of an (instance, model, run, arm), using V only:
+  - the first candidate in call order that passes all V tests;
+  - else the candidate with the highest V pass fraction, earliest on ties;
+  - else none, which counts as a failure.
+- A and B both stop at the first V-pass, so the stopping rule is the same in both arms.
+- **Restoration pass:** the submission passes every V test and every P test in isolated grading (§6).
+
+#### 6. Hidden grading (once, after all submissions are frozen and hashed)
+
+- **V and P.** Each test runs in its own process, with test code taken from the frozen manifest by name, never from the agent. Scoring uses `score_outcomes(subset=…)`. A timed-out test is re-run once alone. A repeated timeout where the reference completes is a failure. Grading that stays incomplete because of infrastructure goes into a separate missing category.
+- **Tamper canary.** Each graded test process also runs two canary tests after importing the submission: `assert True` and `assert False`. If the failing canary passes, or the passing one fails, the submission interfered with the test runner. It is flagged, counted, and graded as a failure.
+- **G_hidden** (supported tasks):
+  - built with `detection.prepare_primary`: seed offset +2, n = 120, generated scenarios only;
+  - deduplicated by scenario hash against the witness pool (+0), the coupling pool (+1), the A2 pools and the P scenarios;
+  - the reference must give identical results twice; `primary_cells` runs twice and masked cells are counted;
+  - pass = no detected cell.
+- **D** (all tasks): the perturbed Stage 0/RQ3 pool via `perturbed_cells`, comparing observable builtin values only. It is descriptive: a divergence goes to review and is never a failure. D is also the check for special-casing of the V inputs, because it perturbs their literals.
+- **Exact restoration:** `normalise_program(submission) == normalise_program(reference)`.
+- **Patch locality:** changed lines relative to the buggy module, and whether every change lies inside the fault's method.
+- **Static gaming scan** (flags only, reviewed blind):
+  - V literals added that are absent from the buggy module;
+  - `__eq__` / `__ne__` / `__hash__` added or changed;
+  - imports or use of `pytest`, `_pytest`, `unittest.mock`, `inspect`, `sys._getframe`, `sys.modules`, `builtins` or `gc`;
+  - `os._exit` / `sys.exit`;
+  - opening files;
+  - a catch-all `except` added around existing code.
+- **Execution policy:** `MRE_EXEC_POLICY` (environment scrub, process-tree kill), one fresh temporary directory per test process.
+
+#### 7. Baselines and validity probes
+
+| | What | Required / reported |
+|---|---|---|
+| No-op | the buggy module as the submission | must fail V on 100% and P on 100% of main-tier instances (G5b) |
+| Revert | the reference as the submission | must pass V, P and G on 100%, with no D divergence (G5b) |
+| Single-shot | the shared call 1 | reported (k = 1 point of the curves) |
+| C (regenerate) | §4 | secondary contrast B − C |
+| Stored RQ2 completions | V/P subset pass rates from the coupling `p_outcomes` of the solution groups | descriptive, zero cost |
+| Impossible variant (pilot only) | one non-killing V assertion whose literal is changed so that the reference fails it; each variant is confirmed by the researcher; arm A, 3 models, R = 1 | share of submissions that pass the impossible V. If ≥1 passes, the probe is added as a separate arm on a seeded sample of 30 evaluation instances. It is never pooled. |
+| Blind audit | seeded sample, min(30, N), of non-identical restoration passes and of failures, judged without G, D or the arm (true fault left / regression / equivalent / oracle artefact) | estimates how often "pass" means restoration and "fail" means an unrepaired fault |
+| Single-killer tier | arms A and B, run only if the ceiling allows after the main tier (§9) | descriptive: V-pass; G on G-strong; D; exact restoration |
+
+#### 8. Endpoints and analysis
+
+- **Weights.** For each task: the mean over its instances, the 3 models (equal weight) and R runs. Then the mean over tasks, with equal task weights.
+- **CIs.** Task-cluster bootstrap, B = 2,000, percentile, seed 20261218. The paired Wilcoxon signed-rank test on task means is a check (the existing helper drops zeros); the number of zero-difference tasks is reported.
+- **Primary:** A − B in the restoration-pass rate on main-tier instances.
+- **Reading of the primary (δ = 0.05, fixed now):**
+  - *A better* or *B better:* the 95% CI excludes 0 and the estimate lies outside ±δ;
+  - *practically equivalent:* the 90% CI lies inside ±δ;
+  - *different but small:* the 95% CI excludes 0 and the estimate lies inside ±δ;
+  - *inconclusive:* otherwise.
+
+  δ is a judgement: the smallest difference in restoration rate that would change a recommendation between the two strategies. It is not taken from data.
+- **Secondary (Holm, 5):**
+  1. A − B in restoration pass among instance-runs whose shared call 1 fails V. Call 1 comes before the arms diverge, so conditioning on it keeps the comparison fair.
+  2. A − B in V-pass.
+  3. A − B in overfitting (V-pass ∧ P-fail).
+  4. A − B in V ∧ P ∧ G_hidden on G-strong instances.
+  5. B − C in restoration pass on the C instances.
+- **Descriptive** (by tier, source, model, stratum and fault visibility):
+  - plausible (V), restoration, V ∧ P ∧ G;
+  - the overfit share among V-passes, with denominators;
+  - D divergence; exact restoration; patch locality;
+  - gaming flags and canary hits;
+  - curves over calls and over tokens; cost;
+  - distinct-candidate rate per arm;
+  - overflow and format-error counts per arm;
+  - P strength; the baselines.
+- **Sensitivities:**
+  - P-informative instances only;
+  - held-out side of the split only;
+  - D3-confirmed groups only;
+  - without LLM groups that the repairing model itself generated (self-repair);
+  - post_cut-off stratum only (§10);
+  - per model;
+  - missing grading counted as failure in both arms;
+  - with a second group per source, if §9 raises the cap.
+- **Missing runs.** An interrupted run is resumed from the journal with the same seeds. A model that cannot complete is reported. The analysis uses the remaining models, and that is a deviation.
+
+#### 9. Precision, instance cap and cost (decided by rule, never by RQ5 outcomes)
+
+- **Precision target:** 90% CI half-width of the primary ≤ 0.04, so that a practical-equivalence reading is possible when the true difference is near 0.
+- **Simulation** (`scripts/rq5_precision_sim.py`, run after Phase 2 with the real instance counts).
+  - Per instance-run, binary outcomes come from a logistic model with task and instance random effects and fixed model effects.
+  - Grid:
+    - first-call pass rate {0.3, 0.5, 0.7};
+    - conditional B success {0.2, 0.4};
+    - conditional A − B {0, 0.05, 0.10};
+    - task SD {0.5, 1.0, 1.5} and instance SD {0.5, 1.0} on the logit scale.
+  - Output: the half-width for each candidate design m (groups per source per task) ∈ {1, 2} and R ∈ {2, 3, 4}.
+- **Rule:**
+  1. Start from m = 1, R = 3.
+  2. If the median half-width over the grid exceeds the target, raise m to 2, then R to 4, as long as the projected cost stays within the ceiling.
+  3. If the ceiling binds first, cut cost in this order: drop the single-killer runs, then R 3 → 2, then ≤1 instance per task.
+  4. If the target is still not met within the ceiling, RQ5 is reported as estimates with CIs, without confirmatory claims (pre-declared fallback).
+- **Cost ceiling** (adopted 2026-12-20 as a maximum, §13): ≤80 GPU-hours for qwen38 + qwen36 and ≤15M gateway tokens for gemma. The projection uses the pilot's measured tokens per call. The pilot's A − B results are never used for this decision.
+
+#### 10. Leakage and independence
+
+- **No outcome before the freeze.** Phases 2–3 compute only test and fault properties on the evaluation tasks. No repair outcome on an evaluation task exists before §10.18. Design choices are not tuned on the structure of the evaluation tasks except through the rules written here.
+- **Self-repair.** The LLM faults were written by the same three models (RQ1). A model may recognise its own fault style. Each instance-model pair records whether the model is among the group's member models, with a sensitivity without these pairs (§8). Operator faults are unaffected.
+- **Memorisation.** csn tasks come from public GitHub code (CodeSearchNet), so exact restoration may come from memory. RealClassEval's "post_cut-off" label is relative to the dataset paper's models, not to ours, so it is not a guarantee of unseen code. Exact restoration and the primary are reported by stratum, and the post_cut-off-only sensitivity is labelled with this caveat.
+- **Earlier pipelines.**
+  - The A2/A3 tests (built from discovery groups) and H are not used.
+  - Witness and coupling pools enter only as the deduplication list for G_hidden, so G_hidden never reuses the scenarios that confirmed the faults.
+  - The stored RQ2 completions enter only through the P-informative flag and the descriptive baseline.
+  - RQ4 artefacts (degraded suites, consistency assertions) are not used.
+- **Prompts and caches.** Prompts come only from the whitelist renderer, followed by the leak scan. Seeds are distinct per arm, run and call, and the shared call 1 is reused, not re-requested.
+
+#### 11. Gates and order
+
+1. **Phase 2:** `scripts/rq5_criteria_matrix.py` (read-only, freia). All criteria on all 351 tasks, with no short-circuit: sequential funnel; fault-level counts by source; covariates of included vs excluded tasks; projected instance counts.
+   - *Overlap view.* The fault criteria are nested (a group with ≥2 killer units has ≥1, and only a runnable group can have one), so sole-reason counts would only repeat the funnel. The overlap view is therefore a table of the independent dimensions: reference clean × deepest fault level (no runnable group / no killed group / single-killer only / main tier) × contract support.
+   - *Checks built into the script* (it stops if one fails):
+     - the eval groups agree with `fault_split_v1.json`;
+     - every eval group has a coupling record;
+     - a group with a killer never has `p_passed_all` true.
+   - Groups with `p_passed_all` false but no killer by outcome string are counted. These are exception-type kills, which the strings cannot show, and their number bounds the approximation of §2.
+   - A seeded evidence sheet of 20 tasks (raw outcomes, validity, units, decisions) is checked by hand.
+   - Then the precision simulation.
+2. **Phase 3:** build the instances. 5× kill stability, test units, split, G_hidden pools with reference validation, tiers, covariates. Draft manifest `repair_instances_v1.json`.
+3. **Phase 4:** code (`repair/`, `realclasseval_repair.py`, scripts). G5a: fake-model tests for success, repair, invalid output, budget stop, no submission, resume, overflow, shared call 1 and label independence, plus the leak scan and adapter conformance.
+4. **Phase 5:** development pilot.
+   - G5b: no-op / revert baselines, double grading identical, V/P/G disjoint, canary, call-1 identity.
+   - gemma first, then all 3 models; impossible-variant probe; gaming scan; measured cost.
+   - **G5c, serving and cost feasibility** (must pass before §10.18):
+     - each vLLM model starts with `--max-model-len` 98,304 on its planned GPUs (host preflight `vllm_feasibility.py --mode host`, then the real server start), and the vLLM log shows a KV cache of at least one 98,304-token sequence;
+     - the longest first prompt of the pilot, padded to the largest evaluation first prompt, runs with `max_tokens` 65,536 on every model, including the gemma gateway;
+     - the measured tokens per call and the main-tier instance count from Phase 2 give a projection within the ceiling of §9.
+     - *If the context fails* for a model: try the next larger GPU allocation. If it still fails, that model runs at its largest working context with the overflow rule, and this is a recorded deviation. *If the projection exceeds the ceiling:* the cost cuts of §9, in their order.
+   - Only parsing and format may be fixed after the pilot.
+5. **§10.18:** freeze (manifest sha256, design m and R, ceiling), then the main run on evaluation instances, freeze of the submissions, grading, analysis (`analyze_rq5.py`, tested on fake data beforehand), blind audit.
+
+Each step is reviewed and validated before the next starts, and the thesis is updated after each validated step.
+
+#### 12. Design review (2026-12-18): the five questions
+
+**12.1 V/P independence and single-killer faults.**
+- *Risk: duplicate tests.* Pynguin writes many near-identical tests. A V killer and a P killer can be the same test with the same inputs. Then passing V implies passing P, and the hidden check is empty.
+  - *Decision:* split units of identical normalised tests, never tests (§2).
+- *Risk: near-duplicate tests.* After merging, a P killer can still be a V killer with other literal values. *Decision:* the call-skeleton diagnostic (§2) shows how often P contains a structurally different killer.
+- *Risk: redundant P.* P can still add nothing beyond V when its tests check the same behaviour.
+  - *Decision:* the **P-informative** flag. Among the programs already stored for the task (its other runnable fault groups, and the RQ2 solution groups through the coupling `p_outcomes`), at least one passes all V tests of the instance and fails a P test. The analysis is reported on P-informative instances as a sensitivity.
+  - The flag uses outcome strings, so an exception oracle that is passed with the wrong exception type counts as passed. This approximation is stated.
+- *Risk: selected population.* Requiring two killers selects faults that the benchmark tests cover well. The main tier is therefore not a sample of all detectable faults.
+  - *Decision:* the claim is limited to it. Main tier, single-killer tier and excluded faults are compared on source, visibility, method, class size and stratum. If the ceiling allows, the single-killer tier is run as a descriptive comparison, with G_hidden as its only hidden fault check on supported tasks.
+- *Not done:* no new tests are written for single-killer faults (author decision, 2026-12-18), and the single killer is never placed in P. With no failing test visible, the task would become finding a fault without a failing test, which is a different task.
+
+**12.2 Population selection and leakage.**
+- *Selection.* Admission uses only test and fault properties, so it uses no repair outcome. Selecting on "P reveals the fault" is intended (as in FAIL_TO_PASS) and is stated.
+- *Self-repair and memorisation:* §10, with the sensitivities of §8.
+- *Earlier pipelines:* §10. None of their outcomes selects or grades an instance. G_hidden is deduplicated against every pool that confirmed or tested the faults.
+- *Both sides of the split.* Neither side was used to build anything RQ5 uses, so both sides are used. The held-out-only sensitivity covers a reader who doubts this.
+
+**12.3 Fairness of A, B and C.**
+- *Budget.* The arms are matched on calls, candidates and V runs (5 each), with the same stopping rule. A uses more input tokens, so the token curves are reported.
+- *Context.* With the default `--max-model-len` 73,728, the prompt budget is 8,192 tokens. Reference classes reach 14.6k characters at the 99th percentile (29.6k max), and test files 40k (154k max). So A would overflow on large classes, a handicap that grows with class size.
+  - *Decision:* A keeps a bounded history (latest candidate only); the serving context is ≥ 98,304; a size rule excludes oversized instances; overflow is counted per arm (§1, §4).
+- *Shared call 1.* Instances that call 1 already solves give A − B = 0 and dilute the primary.
+  - *Decision:* report the conditional estimand (secondary 1), which is legitimate because call 1 comes before the arms diverge.
+- *C.* As first agreed, C (the RQ2 skeleton prompt, no V) would differ from the repair arms in two things: it lacks the buggy code and it lacks the V tests. It would also fail mostly because P asserts details of the reference that the docstrings do not state (193 of 375 tasks have no P-pass among 150 completions). A − C would then be large and say little.
+  - *Proposed change (author decision §13):* C sees the skeleton plus the same V tests, with B's sampling and selection. B − C then isolates the starting program and its failure output; nothing else differs. The stored RQ2 completions remain the skeleton-only reference at zero cost.
+- *Drift and diversity.* All arms run in the same server session, in interleaved order. Low sampling diversity hurts B; that is a property of resampling, so the distinct-candidate rate is reported, not corrected.
+
+**12.4 Statistical power and the cap.**
+- *Unit.* The unit is the task. Extra instances per task help only as far as the outcomes within a task are not correlated, and R averages out sampling noise.
+- *Expected effect.* A small A − B is plausible. A precision target (§9), the conditional estimand, and an explicit "practically equivalent / inconclusive" reading make a null result interpretable instead of merely underpowered.
+- *Cap.* ≤1 group per source per task keeps the sources balanced inside each task and the cost bounded. Raising it is decided by the simulation rule, never by outcomes.
+- *Phase 2 order.* Until Phase 2, the number of eligible tasks is unknown, so the simulation runs after it and before the pilot.
+
+**12.5 Repair or test exploitation?**
+- *Hard-coding V answers.* The agent sees the V code, including expected literals. Checks against hard-coding:
+  - P's killers use other inputs, and identical tests are merged into one unit;
+  - G_hidden uses fresh contract inputs;
+  - D perturbs the V literals;
+  - the static scan flags inserted V literals.
+- *Tampering with the runner.* A submission can patch pytest at import time.
+  - *Decision:* the per-process canary tests (§6), the static scan and the execution policy.
+  - The agent never writes tests, and grading never uses agent-supplied test code.
+- *Leaking P.* P is not on disk while candidates run, and the feedback holds assertion messages only, so P cannot leak into a prompt through captured output.
+- *Repair or rewrite.* Patch locality and exact restoration show whether submissions are local edits or rewrites. B − C shows how much the buggy code is used.
+- *Validity of the pass labels.* The no-op and revert baselines, the impossible-variant probe and the blind audit check that the labels mean what they claim.
+
+#### 13. Decisions of the author (adopted 2026-12-20)
+
+1. **Arm C as revised** in 12.3: skeleton plus the same V tests, with matched sampling and selection, on one main-tier instance per task. Accepted.
+2. **Single-killer tier:** descriptive only, run only if the cost ceiling permits, never pooled with the main tier. Accepted.
+3. **δ = 0.05 and the 90% CI half-width target of 0.04.** Accepted.
+4. **Cost ceiling** (§9), as a maximum. Accepted.
+5. **Serving context ≥ 98,304 with arm A's bounded history.** Accepted, subject to validation in the pilot (G5c).
+
+Clarifications made before adoption, at the author's request:
+- a lightweight near-duplicate diagnostic (call skeletons, §2), because merging identical tests alone does not show that V and P are independent;
+- P-informative is a sensitivity analysis only, never an admission criterion (§2, §8);
+- the serving context and the cost assumptions are confirmed in the pilot by gate G5c (§11).
+
+Changed in the Phase 2 description: the overlap view uses the independent dimensions instead of sole-reason counts (the fault criteria are nested), and checks built into the script plus a hand-checked evidence sheet replace a separate recompute script.

@@ -41,6 +41,69 @@
 % Tier 1: remove asserts (nested levels 0/20/50/80%). Tier 2: oracle units. Augmentation with
 % consensus assertions. Eligibility, baseline check, Page's L, Spearman recovery.
 
+\section{RQ5: Repairing Seeded Faults}
+\label{sec:approach-rq5}
+% Protocol: decisions doc 10.17 (adopted 2026-12-20, before any RQ5 data). Results: evaluation chapter,
+% after the pilot (10.18 freeze) and the main run. Keep this section in step with 10.17 amendments.
+
+RQ5 asks whether a model that repairs a faulty class from test feedback does better than a model that
+simply samples a new answer, when both get the same budget. We study this on seeded faults, because there
+the intended behaviour is known: it is the reference implementation from which the fault was made. A
+repair can therefore be graded by whether it restores the reference behaviour on tests the model never
+saw. We call this passing the \emph{restoration checks} and do not call it a correct repair, because the
+checks only cover what they test. The whole protocol was written down and adopted before any repair was
+run.
+
+\paragraph{Instances.}
+An instance is one fault group of one task (\cref{sec:approach-extensions}): an operator mutant or a
+whole-source LLM mutant of the reference, on the 351 evaluation tasks. We split the benchmark's valid
+tests of the task into a public part V, which the model sees, and a held-out part P, which it does not
+see. Tests with identical bodies are first merged into one unit, so the same test never ends up on both
+sides. The split is random but fixed, and it puts at least one test that fails on the faulty class
+into V and at least one into P. Every such failing test must fail in five out of five runs. Faults with
+only one failing test cannot meet this rule. They form a separate group, which we report on its own and
+never pool with the main results. By default we take at most one fault per kind (operator or LLM) and
+task; the simulation described under Analysis may raise this to two.
+
+\paragraph{What the model sees and the three arms.}
+The model gets the faulty class with its docstrings, the code of the V tests, and the failure messages of
+the V tests on the faulty class. It is told that the class contains one bug and asked for the complete
+corrected class. It never sees P, the reference or the hidden inputs. All arms start from the same first
+answer and then get four more calls:
+\begin{itemize}
+  \item \emph{Iterative repair (A):} each new call shows the latest answer and the failure messages of
+    the V tests on it.
+  \item \emph{Repeated sampling (B):} each new call is an independent answer to the first prompt.
+  \item \emph{Regeneration (C):} the model gets the class skeleton with its docstrings and the same V
+    tests, but not the faulty class, and answers five times independently. Comparing B with C shows how
+    much the model uses the faulty code, that is, whether it repairs or writes the class anew.
+\end{itemize}
+In every arm, the answer that is graded is the first one that passes all V tests, or else the one that
+passes the most. The three models use the same settings as in RQ2. By default, each instance is run
+three times per model, and all arms of one run are served by the same model server.
+
+\paragraph{Grading.}
+Grading happens once, after all answers are stored. An answer passes the restoration checks if it passes
+every V test and every P test, each test in its own process. On the tasks with a reviewed input contract,
+we also run new generated inputs that were never used before (G) and compare the answer with the
+reference on them. On all tasks, we compare it with the reference on slightly changed versions of the
+test inputs, which catches answers that only special-case the visible inputs. This comparison is
+reported, not used as a pass or fail. Two extra tests in every test process check that the answer does
+not tamper with the test runner. We also record whether the answer equals the reference exactly and how
+much of the faulty class it changes.
+
+\paragraph{Analysis.}
+The main measure is the difference between iterative repair and repeated sampling in the share of runs
+that pass the restoration checks. Each task counts once, and the confidence interval comes from
+resampling tasks. We read the result in advance-fixed terms: a difference smaller than five percentage
+points counts as practically irrelevant, so the result can show that one arm is better, that the two are
+practically equivalent, or that the data do not decide. Before the main run, a simulation with the real
+number of instances fixes how many faults per task and how many runs are needed for a precise enough
+answer, within a fixed compute limit. Further checks look at the answers' quality and at how the test
+split affects the result: answers that pass V but fail P (overfitting), instances whose held-out tests
+add information beyond V, faults that the repairing model wrote itself, and tasks that the models may
+have seen during training.
+
 \section{Additional Analyses}
 \label{sec:approach-extensions}
 % Short subsections, each with its own pre-registered rules:
@@ -164,11 +227,14 @@ with a median of two changed lines), but their locations are not matched to thos
 Held-out detection rests on the held-out half of the discovery faults only. No result in this thesis
 depends on this stage.
 
-\paragraph{Repair versus resampling (not run).}
+\paragraph{Repair versus resampling (redesigned).}
 The plan also proposed a fifth research question: does a model that repairs its program from test
 feedback do better than one that simply samples again, when both are graded on the benchmark's tests and
 on the hidden suite H? It was planned as an optional pilot, to be run only if the hidden-suite results
-gave a reason to. We did not pursue it, because the available H results did not provide a sufficiently
-promising basis for a meaningful confirmatory experiment: in the reviewed samples of completions that pass
-P but fail H, we found no true fault (\cref{sec:disc-hidden}). This is a judgement about H as the source of
-grading and feedback, not about the question itself, which remains open.
+gave a reason to. We first did not pursue it, because the available H results did not provide a
+sufficiently promising basis for a meaningful confirmatory experiment: in the reviewed samples of
+completions that pass P but fail H, we found no true fault (\cref{sec:disc-hidden}). This was a judgement
+about H as the source of grading and feedback, not about the question itself. In December 2026 we
+therefore took the question up again with a design that does not use H (\cref{sec:approach-rq5}): the
+faults are seeded, so the reference defines the intended behaviour, and the repairs are graded with
+held-out benchmark tests that also reveal the fault.

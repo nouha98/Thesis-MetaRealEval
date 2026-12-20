@@ -65,21 +65,23 @@ only one failing test cannot meet this rule. They form a separate group, which w
 never pool with the main results. By default we take at most one fault per kind (operator or LLM) and
 task; the simulation described under Analysis may raise this to two.
 
-A first count from the stored test outcomes of the coupling run gives the size of this population. Three
-tasks drop out because their reference fails one of the benchmark tests in that run. Of the remaining 348
-tasks, 140 have at least one fault that two separate tests reveal. With one fault per kind this gives 176
-instances, mostly operator mutants, because LLM faults are rarely revealed by two separate tests. These
-numbers are not final. The stored outcomes do not show which exception a test received, so a test that
-fails only because the faulty class raises the wrong type of exception is missed. In the other direction,
-a failing test counts only if it fails in five out of five runs. When the instances are built, all tests
-are run again on every fault that failed a benchmark test, which gives the exact count.
-The tasks with such faults have more tests and more often a reviewed input contract than the other tasks.
-RQ5 therefore speaks about classes whose fault at least two tests can reveal, not about the benchmark as
-a whole.
+To build the instances, we ran every valid test alone five times on every fault that had failed a
+benchmark test in the coupling run, and twice on the reference. Three tasks drop out because their
+reference fails a benchmark test in the coupling run, and five more because a test of the reference timed
+out when run alone. Of the remaining 343 tasks, 165 have at least one fault that two separate tests
+reveal. With one fault per kind this gives 208 instances, 149 operator mutants and 59 LLM mutants; LLM
+faults are rarely revealed by two separate tests. One instance is too long for the prompt limit, which
+leaves 207 instances on 164 tasks. A first count from the stored test outcomes had found only 140 such
+tasks, because those outcomes do not show which exception a test received: 333 tests fail only because
+the faulty class raises the wrong type of exception. In 86 of the 208 instances the fault makes every test
+of the class fail. The tasks in RQ5 have more tests and more often a reviewed input contract than the
+other tasks. RQ5 therefore speaks about classes whose fault at least two tests can reveal, not about the
+benchmark as a whole.
 
 \paragraph{What the model sees and the three arms.}
 The model gets the faulty class with its docstrings, the code of the V tests, and the failure messages of
-the V tests on the faulty class. It is told that the class contains one bug and asked for the complete
+the V tests on the faulty class. For a test that expects an exception, the message names the expected
+and the raised exception type, because the test code does not always state it. It is told that the class contains one bug and asked for the complete
 corrected class. It never sees P, the reference or the hidden inputs. All arms start from the same first
 answer and then get four more calls:
 \begin{itemize}
@@ -98,7 +100,8 @@ three times per model, and all arms of one run are served by the same model serv
 Grading happens once, after all answers are stored. An answer passes the restoration checks if it passes
 every V test and every P test, each test in its own process. On the tasks with a reviewed input contract,
 we also run new generated inputs that were never used before (G) and compare the answer with the
-reference on them. On all tasks, we compare it with the reference on slightly changed versions of the
+reference on them. Such a fresh pool exists for 84 tasks; on 9 others every generated input had
+already been used in an earlier stage. On all tasks, we compare it with the reference on slightly changed versions of the
 test inputs, which catches answers that only special-case the visible inputs. This comparison is
 reported, not used as a pass or fail. Two extra tests in every test process check that the answer does
 not tamper with the test runner. We also record whether the answer equals the reference exactly and how
@@ -111,9 +114,9 @@ resampling tasks. We read the result in advance-fixed terms: a difference smalle
 points counts as practically irrelevant, so the result can show that one arm is better, that the two are
 practically equivalent, or that the data do not decide. Before the main run, a simulation with the real
 number of instances fixes how many faults per task and how many runs are needed for a precise enough
-answer, within a fixed compute limit. With the counts above, one fault per kind and three runs give a
+answer, within a fixed compute limit. Already with the first count of 140 tasks, one fault per kind and three runs give a
 90\,\% confidence interval with a half-width of at most 0.023 in every simulated setting, well below
-the required 0.04, so we keep this default design. Whether it fits the compute limit is checked in the
+the required 0.04; the final set is larger, so we keep this default design. Whether it fits the compute limit is checked in the
 pilot. Further checks look at the answers' quality and at how the test
 split affects the result: answers that pass V but fail P (overfitting), instances whose held-out tests
 add information beyond V, faults that the repairing model wrote itself, and tasks that the models may

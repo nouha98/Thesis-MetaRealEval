@@ -1945,3 +1945,52 @@ Changed in the Phase 2 description: the overlap view uses the independent dimens
     4. a test with real pytest runs on a synthetic task: the reference passes every valid test alone, and a wrong exception type is a kill although its string is `expected_exception`.
   - The G_hidden path was also run for real on a development task (csn_12): 120 generated, 4 removed by deduplication, the reference not detected, and the stored pool serialisable.
   - The outputs of the first run are deleted, and both jobs are rerun unchanged otherwise.
+
+#### 16. Phase 3 result (freia, 2026-12-20)
+
+*Run:* `build_repair_instances.py` at commit d4d142d (no tracked file changed); evaluation tasks in 25 shards, development tasks in one job; no task failed. Outputs in `results_tier2_ext/rq5/instances/` and `instances_dev/`: per-task `instances.json` (with the G pools), `repair_instances_v1.draft.json`, `instances_report.md`, `evidence_sheet.md`, run manifests.
+
+| step | tasks left | excluded here |
+|---|---|---|
+| evaluation tasks | 351 | - |
+| C1 reference passes P (coupling run) | 348 | 3 (csn_263, csn_36, post_358) |
+| reference check (each valid test alone, twice) | 343 | 5 (csn_261, csn_57, post_120, post_176, post_213) |
+| ≥1 group with a stable killer unit | 293 | 50 |
+| main tier (≥2 stable killer units) | 165 | 128 (single-killer only) |
+
+- **Reference-check exclusions.** All five are timeouts, not wrong results: the test timed out alone in both runs and again in each serial re-run. Three of the tasks were main tier in Phase 2. The repair loop runs V in the same isolated way, so these tasks would also give timeouts for correct repairs; excluding them by the rule protects the comparison.
+- **Instances.**
+  - main tier: 208 (operator 149, LLM 59); G tiers: G-strong 61, G-standard 15, no-G 132;
+  - single-killer tier: 348 (G-strong 68, G-standard 35, no-G 245);
+  - size rule: 2 instances excluded, both on post_322 (one main, which was also that task's arm-C instance, and one single).
+  - *Usable main tier:* **207 instances on 164 tasks**, with 164 arm-C instances.
+- **Killer classes** in the re-run groups (test × group, 5 runs each): 2,279 kill, 2,921 pass, 5 timeout, 2 flaky.
+- **Against Phase 2.**
+  - 1,946 of the 1,947 killers that Phase 2 saw are stable kills. The exception is post_183, an LLM group whose killer failed in the coupling run but passes 5 of 5 alone; that group drops out.
+  - 333 new kills, all on exception-oracle tests whose string is `expected_exception`: the wrong-type kills predicted in §14 correction 2.
+  - 116 of the 117 type-only groups now have a killer. The other one, post_149, has a test whose exception type changes between runs, so it is flaky.
+  - Tier changes: none → main 22, none → single 94, single → main 48. No main-tier group was lost.
+  - Main-tier tasks 140 → 165: 28 gained, 3 lost (by the reference check).
+- **Main-tier diagnostics** (208):
+  - structurally distinct: 206;
+  - P-informative: 139;
+  - crash faults (every valid test is a stable killer): 86, of which 58 of 149 are operator and 28 of 59 are LLM;
+  - D3-confirmed: 69; held-out side: 109;
+  - medians: P strength 0.25, V visibility 1.0, first-prompt estimate 4,140 tokens.
+  - Many main-tier faults are easy to see, so the descriptive results by fault visibility (§8) matter for interpreting RQ5.
+- **G_hidden.**
+  - 93 tasks with a reviewed, supported contract were tried; 84 have a pool.
+  - In 9, deduplication left no valid scenario (small input spaces where the 120 generated scenarios had all appeared in earlier pools); they are no-G.
+  - Deduplication removed a median of 11 scenarios per task (max 119); the kept pools have a median of 106 scenarios (min 1).
+  - The reference was never detected, and no cell was masked.
+- **Development tasks** (pilot): 24 tasks; post_4 is out by C1; no reference-check exclusion. 12 main-tier tasks with 14 main instances (G-strong 5, G-standard 1), 17 single-tier instances, 5 G pools. There are 12 timeout classes among the re-run tests.
+- **Validation.**
+  - *Evidence sheet:* 15 seeded main-tier instances checked by hand. Every class, split (V gets ⌊k/2⌋ killer units), alternation of the other units, visibility value and size exclusion agrees with §2 and §15.
+  - *Automatic checks:* the built-in checks of `--combine` passed.
+  - *Group-level comparison with Phase 2:* recomputed and summarised above.
+- **Precision** (§9, §14). 164 usable main-tier tasks are well above about 48, and 207 instances exceed the 176 simulated. The decision m = 1, R = 3 stands without a new simulation.
+- **Consequence for Phase 4: the V feedback must show exception types.**
+  - *Size of the issue:* in 44 of the 208 main instances, V contains a killer that fails only by its exception type. In 29 of them, every V killer is of this kind.
+  - *Why it matters:* these are bare `xfail(strict=True)` tests. The expected type is not in the test code; the benchmark takes it from the gate (`ref_exc_type`), and pytest reports such a test as XFAIL. Raw pytest output would show these instances no failure at all.
+  - *Rule:* the V feedback (§3) therefore states, for an exception-oracle test that fails, the expected exception type and the type raised, or that nothing was raised (`unexpected_pass`).
+  - *Not a leak:* the expected type is part of the test's oracle, like the literal of an assertion, and not reference code. So §3's "never in a prompt" list is unaffected, and the leak scan must not flag it.

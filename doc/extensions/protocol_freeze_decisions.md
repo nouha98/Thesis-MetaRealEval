@@ -1562,7 +1562,7 @@ Without the generator-bug tasks (348 tasks), recorded value in brackets:
 - **Unit:** an instance = (task, fault group). Fault groups come from `fault_split_v1.json`, both sides of the split, with runnable code. Mixed groups (24) are excluded and reported. Sources: `operator` and `llm_whole`.
 - **Tasks:** the 351 evaluation tasks. The 24 development tasks are used only for the dry run and the pilot. The H audit reservation does not apply, because H is not used.
 - **Excluded tasks** (each counted in the funnel):
-  - the reference fails a P test in the coupling run (`reference_rows`: csn_263, csn_36, post_358, post_4);
+  - the reference fails a P test in the coupling run (`reference_rows`: csn_263, csn_36, post_358, post_4; post_4 is a development task, see §14 correction 1);
   - no runnable non-mixed fault group.
 - **Excluded instances, by size only (outcome-free):** the first prompt (§3) is longer than 20,000 tokens, estimated as characters / 3 (in the corpus, reference classes are at most 29.6k characters and test files at most 154k). This keeps arm A's bounded prompt within the serving budget (§4). The count is reported.
 
@@ -1570,7 +1570,7 @@ Without the generator-bug tasks (348 tasks), recorded value in brackets:
 
 - **Killer:** a gate-valid P test that passes on the reference and does not succeed on the buggy code, under the benchmark's scoring (behavioural: `ordinary_pass`; exception oracle: the expected exception of the reference's type). A timeout is never a kill.
   - Phase 2 reads candidate killers from the coupling `p_outcomes`. These are outcome strings without the exception type, so the counts there are approximate.
-  - Phase 3 re-runs every candidate killer alone, 5 times, with the exact scoring. It counts only if all 5 runs kill; otherwise it is a "flaky kill".
+  - Phase 3 re-runs every candidate killer alone, 5 times, with the exact scoring. It counts only if all 5 runs kill; otherwise it is a "flaky kill". (Amended 2026-12-20, §14 correction 2: Phase 3 re-runs every gate-valid P test on each group that did not pass P, because a wrong exception type can hide a killer.)
 - **Test units.** Before splitting, gate-valid tests whose bodies are identical after normalisation are merged into one unit. Normalisation is `ast.unparse` of the function body, with the function name removed. A unit goes wholly to V or wholly to P, so the same test never sits on both sides.
 - **Split** (per instance, keyed by `sha256(20261112|rq5|task|group|unit)`):
   - killer units are ordered by the key; V gets ⌊k/2⌋ and P gets ⌈k/2⌉;
@@ -1741,7 +1741,7 @@ Without the generator-bug tasks (348 tasks), recorded value in brackets:
      - the eval groups agree with `fault_split_v1.json`;
      - every eval group has a coupling record;
      - a group with a killer never has `p_passed_all` true.
-   - Groups with `p_passed_all` false but no killer by outcome string are counted. These are exception-type kills, which the strings cannot show, and their number bounds the approximation of §2.
+   - Groups with `p_passed_all` false but no killer by outcome string are counted. These are exception-type kills, which the strings cannot show, and their number bounds the approximation of §2. (Corrected 2026-12-20, §14 correction 2: this count is only a floor.)
    - A seeded evidence sheet of 20 tasks (raw outcomes, validity, units, decisions) is checked by hand.
    - Then the precision simulation.
 2. **Phase 3:** build the instances. 5× kill stability, test units, split, G_hidden pools with reference validation, tiers, covariates. Draft manifest `repair_instances_v1.json`.
@@ -1821,3 +1821,76 @@ Clarifications made before adoption, at the author's request:
 - the serving context and the cost assumptions are confirmed in the pilot by gate G5c (§11).
 
 Changed in the Phase 2 description: the overlap view uses the independent dimensions instead of sole-reason counts (the fault criteria are nested), and checks built into the script plus a hand-checked evidence sheet replace a separate recompute script.
+
+#### 14. Phase 2 result (freia, 2026-12-20)
+
+*Run:* `rq5_criteria_matrix.py` at commit 94fdd9a (no tracked file changed), authoritative (gate manifest), 351 tasks and 4,993 fault groups. Outputs on freia in `results_tier2_ext/rq5/criteria/`: `criteria_matrix.json`, `criteria_report.md`, `evidence_sheet.md`, `run_manifest.json`. All checks built into the script passed. No valid test is missing from its test file, and no group lacks an outcome.
+
+| criterion | tasks left | excluded here |
+|---|---|---|
+| evaluation tasks | 351 | - |
+| C1 reference passes P (coupling run) | 348 | 3 (csn_263, csn_36, post_358) |
+| C2 ≥1 runnable non-mixed group | 348 | 0 |
+| C3 ≥1 group with a killer unit | 279 | 69 |
+| C4 ≥1 group with ≥2 killer units (main tier) | 140 | 139 |
+
+- **Tiers.** 139 tasks have only single-killer groups. Of the 140 main-tier tasks, 59 are supported, so G tiers are possible there. csn_263 has a main-tier group but is excluded by C1.
+- **Fault level.**
+  - operator: 2,743 groups, 802 with a killer unit, 313 with ≥2;
+  - llm_whole: 2,229 groups, 361 with a killer unit, 86 with ≥2;
+  - mixed: 21 groups, excluded;
+  - whole-suite timeouts: 31 operator and 16 LLM groups; type-only kills: 91 and 34; timeout-only: 4 and 2.
+- **Main tier by source.** 88 tasks have main-tier groups only from operators, 16 only from LLM faults and 36 from both. LLM faults are rarely revealed by two separate tests, so the main tier is mostly operator faults. Results are reported by source (§8).
+- **Near-duplicates.** Of the groups with ≥2 killer units, 308 of 313 operator and 86 of 86 LLM groups have ≥2 distinct call skeletons. One group has two killer tests merged into one unit.
+- **Covariates.** Compared with the other tasks, main-tier tasks:
+  - have more valid tests (median 3.5, against 2 for single-killer-only and 1 for the rest);
+  - are more often supported (0.42 against 0.25 and 0.07);
+  - are less often csn (0.41 against 0.55 and 0.56).
+
+  The main tier is therefore not a random sample of the benchmark, and the claim covers classes whose seeded fault is revealed by at least two tests. Median RQ2 pass@1 is 0 in all three groups: 208 of 351 tasks have pass@1 = 0, and the mean is 0.219.
+- **Projected instances.**
+  - main tier: 176 at m = 1 (104 tasks with one instance, 36 with two) and 266 at m = 2;
+  - single-killer tier: 324 at m = 1.
+  - One main-tier task (post_322) may exceed the size limit of §1 on a crude upper bound (reference + all valid tests + feedback = 42.6k est. tokens). Phase 3 checks the real first prompt, which contains only V.
+
+**Validation.**
+- **Evidence sheet, checked by hand.** 20 tasks (7 main tier, 7 single-killer only, 6 with no killed group) and 277 groups. Every killer decision, unit count, tier and task criterion agrees with the rule of §2. The one mixed group in the sample is correctly left without a tier.
+- **Recomputation.** C2–C4 and the tier counts were recomputed from the group rows of `criteria_matrix.json` and agree.
+- **RQ2 pass@1 column.** The zero medians are real values, not a reading error.
+
+**Two corrections found by the validation** (amending §1, §2 and §11; written before any Phase 3 run):
+1. **post_4 is a development task.** §1 lists it among the excluded tasks. In the evaluation cohort, the reference fails P only on csn_263, csn_36 and post_358. The same rule applies in the pilot, so post_4 is not used there.
+2. **Wrong exception types hide killers in both directions.** §11 says the number of type-only kills bounds the approximation of §2. That holds in one direction only: a wrong exception type can also hide a second killer unit in a group that already shows one, so a single-killer group may in fact belong to the main tier. The 125 type-only groups are therefore a floor.
+   - *Bounds from the stored data.* Every exception-oracle test of the task is taken as a possible hidden killer; these tests are found statically and are a superset of the valid ones.
+     - at least 20 of the 69 tasks with no killed group certainly have a killed group;
+     - at most 74 more tasks could reach the main tier;
+     - at most 493 more groups could have ≥2 killer units.
+   - The Phase 2 counts of C3, C4 and the projected instances are therefore lower bounds.
+   - *Consequence for Phase 3* (amends §2). Phase 3 re-runs every gate-valid P test, not only the candidate killers, alone and 5 times with the exact scoring. It does so on every runnable non-mixed group of a C1 task whose coupling run did not pass P (`p_passed_all` false): 1,293 groups (896 operator, 397 LLM), of which 1,162 show a killer, 125 are type-only and 6 are timeout-only.
+     - A group that passed P already passed every valid test under the exact scoring, so it keeps "no killer".
+     - Whole-suite-timeout groups stay excluded, because a timeout is never a kill.
+   - *Consequence for the simulation* (§9). It runs with the Phase 2 counts. More tasks can only narrow the interval, so if the target is met with these counts the decision stands. If not, the simulation is re-run with the Phase 3 counts before the decision.
+
+**Serving preflight** (early warning for G5c; login node; estimates, not measurements). Both models report PREFLIGHT_PASSED at `--max-model-len` 98,304 on their planned GPUs.
+- qwen38 (bf16, 2 GPUs, TP 2): weights 51.7 GiB; estimated headroom 92.3 GiB against at most 24.0 GiB of KV cache for one full-length sequence.
+- qwen36 (FP8 MoE, 1 GPU): weights 34.9 GiB; estimated headroom 37.1 GiB against at most 7.5 GiB.
+- The KV figures assume full attention in every layer. qwen36 uses full attention in only one layer in four (its quantisation config lists the layers), so it needs less.
+- vLLM is not installed on the login node, so architecture support and the real KV cache are known only from the server start in G5c. The estimates assume 80 GB GPUs.
+
+**Precision simulation** (§9; local, 2026-12-20; uses only the Phase 2 counts, no repair outcome). `scripts/rq5_precision_sim.py --matrix results_tier2_ext/rq5/criteria_matrix.json --out results_tier2_ext/rq5/precision`.
+- *Setup.* The 140 main-tier tasks with their instance counts and the model and grid of §9 (108 cells), with 200 simulated studies per cell. The interval is the 90% task-cluster percentile bootstrap of §8 (B = 2,000), seed 20261218.
+- *A choice not fixed in §9:* the model effects are set to −0.5, 0 and +0.5 on the logit scale.
+- *Tests* (`tests/test_scripts/test_rq5_precision_sim.py`): the calibration reproduces the marginal rates. Under the null, the estimate is unbiased. Without random effects, the half-width matches its closed form within 10%.
+
+| m | R | instances | median half-width over grid | max over grid | cells meeting 0.04 |
+|---|---|---|---|---|---|
+| 1 | 2 | 176 | 0.019 | 0.029 | 100% |
+| 1 | 3 | 176 | 0.015 | 0.023 | 100% |
+| 1 | 4 | 176 | 0.013 | 0.020 | 100% |
+| 2 | 2 | 266 | 0.016 | 0.025 | 100% |
+| 2 | 3 | 266 | 0.013 | 0.020 | 100% |
+| 2 | 4 | 266 | 0.011 | 0.017 | 100% |
+
+- *Decision by the rule:* **m = 1, R = 3**, the start design. It meets the target in every cell, so the decision stands with the exact Phase 3 counts too, which can only be larger (§14 correction 2).
+- Precision does not bind; the cost ceiling decides after the pilot (G5c). The first cost cut in §9, R 3 → 2, would still meet the target in every cell.
+- *Robustness.* The §9 model has no task-level random effect on the A − B difference itself. Taking the worst cell of m = 1, R = 3, an extra between-task SD of the true difference of up to about 0.23 would still keep the half-width within 0.04.

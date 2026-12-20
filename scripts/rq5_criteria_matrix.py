@@ -7,8 +7,9 @@
 Every criterion is evaluated on every task (no short-circuit). Nothing is executed: killers come from the
 per-test P outcomes the coupling run stored for every frozen fault group (`p_outcomes`). Outcome strings carry
 no exception type, so a kill by a wrong exception type is invisible here; such groups (p_passed_all false, no
-killer, no timeout) are counted as `type_only_kill`, which bounds the approximation. Phase 3 re-runs every
-candidate killer with the exact scoring.
+killer, no timeout) are counted as `type_only_kill`. That count is only a floor: a wrong type can also hide a
+second killer in a group that shows one, so C3/C4 and the projections are lower bounds (10.17 §14). Phase 3
+re-runs every valid P test of each group that did not pass P, with the exact scoring.
 
 Criteria (task level): C1 reference passes P in the coupling run; C2 >=1 runnable non-mixed group; C3 >=1 such
 group with a killer unit; C4 >=1 such group with >=2 killer units (main tier). C2-C4 are nested, so the overlap

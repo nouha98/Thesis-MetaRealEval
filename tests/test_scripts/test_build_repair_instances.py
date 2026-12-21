@@ -310,7 +310,7 @@ def test_other():
     names = ["test_short", "test_long", "test_other"]
     unit_of, skel_of, _ = bri.test_units(code, names)
     assert len(set(unit_of.values())) == 3
-    new_of, skels = bri.merge_prefix_units(code, unit_of, skel_of)
+    new_of, skels = bri.merge_contained_units(code, unit_of, skel_of)
     assert new_of["test_short"] == new_of["test_long"] != new_of["test_other"]
     assert new_of["test_short"] == min(unit_of["test_short"], unit_of["test_long"])          # deterministic id
     assert sorted(skels[new_of["test_long"]]) == sorted({skel_of[unit_of["test_short"]], skel_of[unit_of["test_long"]]})
@@ -319,3 +319,77 @@ def test_other():
     inst = bri.build_instance(7, "T", "g", {"source": "operator"}, valid, new_of, skels,
                               {"test_short": "kill", "test_long": "kill", "test_other": "pass"})
     assert inst["tier"] == "single" and set(inst["v_killer_tests"]) == {"test_short", "test_long"}
+
+
+def test_merge_contained_units_mid_body_and_constants_inlined():
+    """10.17 §19, on the Pynguin patterns found in the §18 rerun: a constructor test inside a longer test after
+    literal assignments, or with a literal assignment in between, is one unit; a call on the object in between,
+    a different literal, or a body of constants only is not."""
+    code = '''import pytest
+import mod as module_0
+
+def test_ctor():
+    s = 'a'
+    e = module_0.E(s)
+    assert e.n == 0
+
+def test_mid():
+    flag_0 = False
+    str_9 = 'a'
+    e = module_0.E(str_9)
+    assert e.n == 0
+    assert e.f(flag_0) is True
+
+def test_literal_between():
+    s = 'a'
+    e = module_0.E(s)
+    t = -1.5
+    assert e.n == 0
+    e.g(t)
+
+def test_call_between():
+    s = 'a'
+    e = module_0.E(s)
+    e.g(s)
+    assert e.n == 0
+
+def test_other_literal():
+    s = 'b'
+    e = module_0.E(s)
+    assert e.n == 0
+    e.h()
+
+def test_constants_only():
+    x = 1
+'''
+    tree = __import__("ast").parse(code)
+    st = {n.name: bri.body_statements(n) for n in tree.body if hasattr(n, "name")}
+    assert st["test_ctor"] == ["e = module_0.E('a')", "assert e.n == 0"]
+    assert st["test_literal_between"] == ["e = module_0.E('a')", "assert e.n == 0", "e.g(-1.5)"]
+    assert st["test_constants_only"] == []
+    names = list(st)
+    unit_of, skel_of, _ = bri.test_units(code, names)
+    new_of, _ = bri.merge_contained_units(code, unit_of, skel_of)
+    one = new_of["test_ctor"]
+    assert new_of["test_mid"] == one and new_of["test_literal_between"] == one
+    assert new_of["test_call_between"] != one and new_of["test_other_literal"] != one
+    assert new_of["test_constants_only"] != one                        # an empty body joins nothing
+    assert len({new_of[n] for n in ("test_call_between", "test_other_literal", "test_constants_only")}) == 3
+
+
+def test_prior_reference_failures_exclude_a_task(tmp_path):
+    """10.17 §19: a reference failure in any earlier Phase 3 run excludes the task, before anything is run."""
+    import json
+    for run, bad in (("v1", ["test_case_0"]), ("v2", [])):
+        (tmp_path / run / "T").mkdir(parents=True)
+        (tmp_path / run / "T" / "instances.json").write_text(
+            json.dumps({"task": "T", "reference_check": {"failing_tests": bad}}), encoding="utf-8")
+    prior = bri.prior_reference_failures([tmp_path / "v1", tmp_path / "v2", tmp_path / "missing"], "T")
+    assert prior == {str(tmp_path / "v1"): ["test_case_0"]}
+    assert bri.prior_reference_failures([tmp_path / "v2"], "T") == {}
+    det = {"programs": [{"id": "reference", "p_passed_all": True}]}
+    res = bri.run_task("T", None, None, {}, {}, None, det, None, None, True, 1, prior)   # task/cfg unused
+    assert res["excluded"].startswith("the reference failed") and res["reference_check_prior"] == prior
+    combined = bri.combine([{**res, "c1": True}])
+    assert combined["summary"]["reference_failed_earlier_run"] == ["T"]
+    assert combined["summary"]["main_tier_tasks"] == 0

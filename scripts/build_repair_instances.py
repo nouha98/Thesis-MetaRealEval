@@ -10,7 +10,8 @@ Per task whose reference passed P in the coupling run (C1):
   2. exact killers (10.17 §14 correction 2): every gate-valid test alone, 5 times, exact scoring, on every
      runnable non-mixed group whose coupling run did not pass P. A test kills stably iff all 5 runs fail. A
      timed-out run is re-run once alone and the re-run counts; a timeout is never a kill;
-  3. test units (identical bodies, or one body the exact opening of the other: 10.17 §18), tiers (main: >= 2
+  3. test units (identical bodies, or one body a contiguous run of the other with constants inlined: 10.17
+     §18-§19; a task whose reference failed in an earlier Phase 3 run (--prior-runs) is excluded), tiers (main: >= 2
      stable killer units; single: exactly 1), keyed V/P split, keyed selection of
      <= 1 group per source, task and tier, and one arm-C instance per task among the selected main instances;
   4. covariates: P strength, P-informative, near-duplicate diagnostic, fault visibility, size estimate;
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import dataclasses
 import hashlib
 import json
@@ -114,12 +116,45 @@ def strings_succeed(outcomes: dict, valid: dict, names) -> Optional[bool]:
     return all(outcomes[n] == SUCCESS[valid[n]] for n in names)
 
 
-def merge_prefix_units(test_code: str, unit_of: dict, skel_of: dict) -> tuple[dict, dict]:
-    """10.17 §18: tests whose body is the exact opening of another test's body (statement by statement) join
-    that test's unit, so the two always land on the same side; otherwise passing the longer test would imply
-    passing the shorter one on the other side. Returns ({test: unit}, {unit: sorted member skeletons}); a merged
-    unit takes the smallest member unit id, so ids stay deterministic."""
-    stmts = {n.name: [ast.unparse(s) for s in n.body] for n in ast.parse(test_code).body
+_CONSTANT_NODES = (ast.Constant, ast.UnaryOp, ast.BinOp, ast.Tuple, ast.Load, ast.unaryop, ast.operator)
+
+
+class _Inline(ast.NodeTransformer):
+    def __init__(self, env: dict):
+        self.env = env
+
+    def visit_Name(self, n):
+        return ast.parse(self.env[n.id], mode="eval").body if isinstance(n.ctx, ast.Load) and n.id in self.env else n
+
+
+def body_statements(fn: ast.FunctionDef) -> list[str]:
+    """10.17 §19: a test body as statements (`ast.unparse`), with every assignment of an immutable constant
+    inlined and dropped (Pynguin binds each literal to a variable before use)."""
+    env, out = {}, []
+    for s in fn.body:
+        s = _Inline(env).visit(copy.deepcopy(s))
+        if (isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
+                and all(isinstance(n, _CONSTANT_NODES) for n in ast.walk(s.value))):
+            env[s.targets[0].id] = ast.unparse(s.value)
+            continue
+        for n in ast.walk(s):                       # a name bound to anything else is no longer a constant
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                env.pop(n.id, None)
+        out.append(ast.unparse(s))
+    return out
+
+
+def contained(a: list, b: list) -> bool:
+    """a's statements form one contiguous run of b's (a non-empty)."""
+    return bool(a) and len(a) <= len(b) and any(b[i:i + len(a)] == a for i in range(len(b) - len(a) + 1))
+
+
+def merge_contained_units(test_code: str, unit_of: dict, skel_of: dict) -> tuple[dict, dict]:
+    """10.17 §18-§19: a test whose statements (constants inlined) form one contiguous run of another test's
+    statements joins that test's unit, so the two always land on the same side: passing the longer test runs
+    every statement of the shorter one. Returns ({test: unit}, {unit: sorted member skeletons}); a merged unit
+    takes the smallest member unit id, so ids stay deterministic."""
+    stmts = {n.name: body_statements(n) for n in ast.parse(test_code).body
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in unit_of}
     parent = {u: u for u in set(unit_of.values())}
 
@@ -130,8 +165,7 @@ def merge_prefix_units(test_code: str, unit_of: dict, skel_of: dict) -> tuple[di
         return u
     for x in unit_of:
         for y in unit_of:
-            bx, by = stmts.get(x), stmts.get(y)
-            if bx and by and len(bx) < len(by) and by[:len(bx)] == bx:
+            if x != y and x in stmts and y in stmts and contained(stmts[x], stmts[y]):
                 a, b = find(unit_of[x]), find(unit_of[y])
                 if a != b:
                     parent[max(a, b)] = min(a, b)
@@ -291,20 +325,24 @@ def g_hidden(label, task, contract, gated, seed, wsettings, witness_rec, codes: 
     return out
 
 
-def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsettings, gated, workers) -> dict:
+def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsettings, gated, workers,
+             prior_ref_fail: Optional[dict] = None) -> dict:
     from run_coupling import mutant_programs
     from run_witness import contract_for, reviewed_only
     from meta_real_eval.benchmarks import get_benchmark
     from meta_real_eval.rq2.evaluator import _warm_up
     t0 = time.monotonic()
-    seed = cfg.extensions.seed
-    bench = get_benchmark(cfg)
     progs = {p["id"]: p for p in det.get("programs", [])}
     ref_row = progs.get("reference", {})
     out = {"task": label, "stratum": "csn" if "_csn_" in label else "post_cut-off", "gated": gated,
            "c1": ref_row.get("p_passed_all")}
     if not out["c1"]:
         return {**out, "excluded": "reference does not pass P in the coupling run (C1)"}
+    if prior_ref_fail:                  # 10.17 §19: the reference must pass in every Phase 3 run
+        return {**out, "excluded": "the reference failed a gate-valid test run alone in an earlier Phase 3 run",
+                "reference_check_prior": prior_ref_fail}
+    seed = cfg.extensions.seed
+    bench = get_benchmark(cfg)
     valid = {n: v["validity"] for n, v in task.meta["tests"].items() if v["validity"] in SUCCESS}
     timeout_s = cfg.execution.timeout_s
     _warm_up(bench, task, timeout_s, label)
@@ -337,7 +375,7 @@ def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsetti
     if ref_bad:
         return {**out, "excluded": "the reference fails a gate-valid test run alone"}
     unit_of, skel_of, _ = test_units(task.test_code, names)
-    unit_of, skel_of = merge_prefix_units(task.test_code, unit_of, skel_of)          # 10.17 §18
+    unit_of, skel_of = merge_contained_units(task.test_code, unit_of, skel_of)       # 10.17 §18-§19
     classes = {g: {t: classify_runs(runs[g][t]) for t in names} for g in cand}
     # groups that passed P keep "no killer" (they passed every valid test under the exact scoring)
     all_classes = {g: classes.get(g, {t: "pass" for t in names}) for g in verdict_groups}
@@ -399,6 +437,19 @@ def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsetti
 # Combine (read-only; local or freia)
 # ---------------------------------------------------------------------------
 
+def prior_reference_failures(prior_runs: list, label: str) -> dict:
+    """{run dir: reference tests that failed run alone} over earlier Phase 3 runs (10.17 §19)."""
+    out = {}
+    for d in prior_runs:
+        f = Path(d) / label / "instances.json"
+        if f.is_file():
+            t = json.loads(f.read_text(encoding="utf-8"))
+            bad = (t.get("reference_check") or {}).get("failing_tests") or sorted(t.get("reference_check_prior") or {})
+            if bad:
+                out[str(d)] = bad
+    return out
+
+
 def check_instance(i: dict, valid: dict, unit_of: dict) -> list[str]:
     bad = []
     v, p = set(i["v_tests"]), set(i["p_tests"])
@@ -423,6 +474,7 @@ def combine(task_files: list[dict], phase2: Optional[dict] = None) -> dict:
         lab = t["task"]
         tasks[lab] = {"c1": t["c1"], "excluded": t.get("excluded"),
                       "reference_failing_tests": (t.get("reference_check") or {}).get("failing_tests", []),
+                      "reference_failed_earlier": t.get("reference_check_prior"),
                       "groups_with_verdict": t.get("groups_with_verdict"),
                       "g_hidden": None if not t.get("g_hidden") else
                       {k: v for k, v in t["g_hidden"].items() if k not in ("pool", "detection")}}
@@ -447,6 +499,7 @@ def combine(task_files: list[dict], phase2: Optional[dict] = None) -> dict:
     summary = {
         "tasks": len(tasks), "c1_fail": sum(not v["c1"] for v in tasks.values()),
         "reference_isolated_fail": sorted(k for k, v in tasks.items() if v["reference_failing_tests"]),
+        "reference_failed_earlier_run": sorted(k for k, v in tasks.items() if v["reference_failed_earlier"]),
         "main_tier_tasks": len(main_tasks),
         "single_only_tasks": len({i["task"] for i in single} - set(main_tasks)),
         "test_classes_in_candidates": dict(stab),
@@ -494,7 +547,8 @@ def report_lines(res: dict) -> list[str]:
     d = s["main_diagnostics"]
     lines = ["# RQ5 Phase 3: repair instances (decisions 10.17 §2, §15)", "",
              f"*{s['tasks']} tasks; C1 fails: {s['c1_fail']}; reference fails an isolated test: "
-             f"{len(s['reference_isolated_fail'])} {s['reference_isolated_fail'][:10]}.*", "",
+             f"{len(s['reference_isolated_fail'])} {s['reference_isolated_fail'][:10]}; failed in an earlier run: "
+             f"{len(s.get('reference_failed_earlier_run', []))} {s.get('reference_failed_earlier_run', [])[:10]}.*", "",
              f"- main-tier tasks: **{s['main_tier_tasks']}**; single-killer-only tasks: {s['single_only_tasks']}",
              f"- instances: main **{n['main']}** (by source {n['main_by_source']}; G tiers {n['main_by_g_tier']}); "
              f"single {n['single']} (G tiers {n['single_by_g_tier']}); arm-C instances {n['arm_c']}",
@@ -564,6 +618,9 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--combine", action="store_true", help="merge the per-task files (read-only)")
     ap.add_argument("--phase2", type=Path, help="criteria_matrix.json, for the comparison in the report")
+    ap.add_argument("--prior-runs", type=Path, nargs="*", default=[],
+                    help="earlier Phase 3 output dirs; a task whose reference failed an isolated test in any of "
+                         "them is excluded (10.17 §19)")
     args = ap.parse_args(argv)
 
     if args.combine:
@@ -604,6 +661,9 @@ def main(argv=None) -> int:
     labels = labels[args.shard::args.shards]
     baseline = Path(cfg.extensions.baseline_scores)
     wsettings = _witness_settings(args.witness)
+    for d in args.prior_runs:
+        if not d.is_dir():
+            raise SystemExit(f"ERROR: --prior-runs {d} is not a directory")
     args.out.mkdir(parents=True, exist_ok=True)
     failed = []
     for lab in labels:
@@ -619,7 +679,7 @@ def main(argv=None) -> int:
             res = run_task(lab, tasks[lab], cfg, groups, split.get(lab, {}), baseline,
                            json.loads(det_f.read_text(encoding="utf-8")),
                            json.loads(wit_f.read_text(encoding="utf-8")) if wit_f.is_file() else None,
-                           wsettings, gated, args.workers)
+                           wsettings, gated, args.workers, prior_reference_failures(args.prior_runs, lab))
         except Exception:
             (f.parent / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
             print(f"[{lab}] FAILED: see {f.parent / 'error.txt'}", flush=True)
@@ -637,7 +697,8 @@ def main(argv=None) -> int:
                 "coupling": [args.coupling / lab / "detection.json" for lab in labels]},
         seeds={"extension_seed": cfg.extensions.seed, "g_seed_offset": G_SEED_OFFSET},
         settings={"tasks": labels, "runs": N_RUNS, "reference_runs": N_REF_RUNS, "g_n": G_N,
-                  "witness_settings": wsettings, "workers": args.workers, "hypothesis_constants": "frozen"},
+                  "witness_settings": wsettings, "workers": args.workers, "hypothesis_constants": "frozen",
+                  "prior_runs": [str(d) for d in args.prior_runs]},
         checks={"pins": pins, "canary": report, "failed_tasks": failed}, argv=sys.argv if argv is None else argv)
     if failed:
         print(f"{len(failed)} task(s) failed (rerun the same command; finished tasks are skipped): {failed}")

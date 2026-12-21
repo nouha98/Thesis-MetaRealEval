@@ -2061,6 +2061,44 @@ The choices below fill what §3–§7 leave open.
   - 59 main-tier groups become single-tier, because their two killers were one test and its extension;
   - main-tier tasks 165 → 146, and main instances 184 before the size rule;
   - no instance is left in which every P killer opens a V test.
-  - *Remaining overlap.* P code contained elsewhere in a V test, not as its opening, remains in 10 instances. It does not decide the P verdict, because earlier statements of the V test change the state. It is recorded per instance (`p_code_in_v_tests`) as a diagnostic.
+  - *Remaining overlap.* P code contained elsewhere in a V test, not as its opening, remains in 10 instances. It does not decide the P verdict, because earlier statements of the V test change the state. It is recorded per instance (`p_code_in_v_tests`) as a diagnostic. *(Corrected in §19: this claim was not checked and is wrong; such tests now join one unit.)*
 - **Leak scan** (§17). P statements that are part of a V test are the benchmark's own overlap: they are recorded, not treated as a leak. A P name anywhere, and P code outside the V tests, remain leaks that stop `render`.
 - **Rerun.** Phase 3 is rerun with this rule, with the code otherwise unchanged and the same seeds. The §16 outputs are kept as `instances_v1_units` and `instances_dev_v1_units` for the record. The new numbers replace §16's for every later step. The precision decision (§14) holds while about 48 or more main-tier tasks remain.
+
+#### 19. Contained tests and reference stability (amendment 2026-12-21, before any model call)
+
+- **Result of the §18 rerun** (freia, 2026-12-21: `instances`, `instances_dev`; render job 5656158).
+  - *Evaluation.* 351 tasks; C1 fails 3; the reference fails an isolated test on 2 (csn_57, post_176).
+    - Main tier: 148 tasks and 186 instances (operator 133, LLM 53; G-strong 55, G-standard 14, no-G 117).
+    - The size rule removes post_322's main instance, leaving 185 usable instances on 147 tasks, with 147 arm-C prompts.
+  - *Development.* 10 tasks, 12 instances.
+  - *Against the simulation.* This matches the §18 simulation (146 tasks, 184 instances) plus the two tasks whose reference passed this time (csn_261, post_213).
+  - *Checks.*
+    - A recomputation of the units that does not import the merging code gives the same partition on every task.
+    - No V/P pair has one test opening the other.
+    - Every main instance has at least 2 killer units, with killers on both sides.
+    - The 197 rendered prompts have no leak hit, and the faulty class fails V in all of them.
+    - The kill classes are the same as in the §16 run, except for two tests that were flaky there.
+- **Correction of §18.** §18 says that P code contained elsewhere in a V test "does not decide the P verdict, because earlier statements of the V test change the state". This was not checked, and it is wrong.
+  - In the 10 evaluation and 2 development instances with such overlap, the P test is a constructor test: it creates the object and checks its type and initial attributes. The V test runs the same block, preceded only by literal assignments (`bool_0 = False`), which cannot affect it.
+  - The contained P test is a killer in 6 main instances:
+    - in csn_54 (development), csn_186, post_194 and post_368 the V test is an ordinary test, so passing V implies passing that killer;
+    - in csn_233 and post_206 the V test is a strict xfail test, which decides the killer up to a coincidence of exception types.
+- **Decision** (2026-12-21). This extends the §18 principle that no P test is decided by V.
+  - *Contained anywhere.* A test whose statements form one contiguous run of another test's statements, anywhere and not only at the opening, joins that test's unit.
+  - *Constants inlined.* Before the comparison, every assignment of an immutable constant (a string, number, bool, None, or a tuple of these) is written into the later statements and dropped, because Pynguin binds each literal to a variable before use. This also covers a literal assignment between the shared statements, and the same literal under another variable name. Lists, dicts and sets are not inlined, because their identity can matter.
+  - *Not merged.* Statements of the shorter test that are spread over the longer one, with other statements in between, are not merged. There are 32 such pairs; in 30 of them a call on the same object sits in between, so V runs the P statements in a different state.
+  - *Consequences* (simulated with the new code on the stored classes of the §18 rerun):
+    - main tier 148 → 138 tasks and 186 → 175 instances before the size rule; 23 evaluation groups go to the single tier;
+    - development 10 → 8 tasks and 12 → 10 instances;
+    - `p_code_in_v_tests` should now be empty, and `render` still records it.
+- **Reference stability.** The reference check depends on machine load.
+  - csn_261 (test_case_0 timed out 2/2), post_120 (2 tests, 2/2) and post_213 (1/2) failed the check in the §16 run and passed in the §18 run. csn_57 and post_176 failed in both.
+  - These tasks take 200 to 470 s per build, so their tests run close to the time limit. A reference that times out under load would make a correct repair fail for the same reason.
+  - *Rule.* A task enters only if its reference passed every gate-valid test, run alone, in every Phase 3 run (§16, §18 and the rerun below).
+  - *Implementation.* `build_repair_instances.py --prior-runs`. The per-task file records the earlier failures, and the report lists the tasks.
+  - *Effect.* This excludes csn_261, post_120 and post_213; csn_261 and post_213 each had one main instance.
+- **Rerun.** Phase 3 is rerun a third time with both rules, with the same seeds and the code otherwise unchanged.
+  - The §18 outputs are kept as `instances_v2_units` and `instances_dev_v2_units`.
+  - The new numbers replace those of §16 and §18 for every later step.
+  - The precision decision (§14) still holds, because far more than 48 main-tier tasks remain.

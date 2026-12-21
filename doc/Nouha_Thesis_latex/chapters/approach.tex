@@ -58,10 +58,12 @@ run.
 An instance is one fault group of one task (\cref{sec:approach-extensions}): an operator mutant or a
 whole-source LLM mutant of the reference, on the 351 evaluation tasks. We split the benchmark's valid
 tests of the task into a public part V, which the model sees, and a held-out part P, which it does not
-see. Tests with identical bodies are first merged into one unit, and so is a test whose statements are
-exactly the beginning of another test: the benchmark's test generator often writes a short test and then a
-longer one that starts with the same statements, and passing the longer test implies passing the shorter
-one. A unit always goes wholly to V or wholly to P, so no held-out test is decided by a public one. The split is random but fixed, and it puts at least one test that fails on the faulty class
+see. Tests with identical bodies are first merged into one unit, and so is a test whose statements all
+appear in another test, in the same order and with nothing in between. Before this comparison, constant
+values such as strings and numbers are written in place of the variables that hold them. The benchmark's test generator often writes a
+short test and then a longer one that repeats its statements, and a class that passes the longer test has
+already run every statement of the shorter one. A unit always goes wholly to V or wholly to P, so no
+held-out test is decided by a public one. The split is random but fixed, and it puts at least one test that fails on the faulty class
 into V and at least one into P. Every such failing test must fail in five out of five runs. Faults with
 only one failing test cannot meet this rule. They form a separate group, which we report on its own and
 never pool with the main results. By default we take at most one fault per kind (operator or LLM) and
@@ -69,16 +71,19 @@ task; the simulation described under Analysis may raise this to two.
 
 To build the instances, we ran every valid test alone five times on every fault that had failed a
 benchmark test in the coupling run, and twice on the reference. Three tasks drop out because their
-reference fails a benchmark test in the coupling run, and five more because a test of the reference timed
-out when run alone. Of the remaining 343 tasks, \pending{n} have at least one fault that two separate
+reference fails a benchmark test in the coupling run. Timeouts depend on the load of the machine, so the
+reference check was repeated each time we rebuilt the instances, and a task is out if a test of its
+reference failed or timed out when run alone in any of these checks; this removes \pending{n} more tasks.
+Of the remaining \pending{n} tasks, \pending{n} have at least one fault that two separate
 units reveal. With one fault per kind this gives \pending{n} instances (\pending{n} operator and
 \pending{n} LLM mutants); LLM faults are rarely revealed by two separate tests. After the prompt limit,
 \pending{n} instances on \pending{n} tasks remain. The stored test outcomes alone would have missed many
-of them, because those outcomes do not show which exception a test received: 333 tests fail only because
+of them, because those outcomes do not show which exception a test received: \pending{n} tests fail only because
 the faulty class raises the wrong type of exception. In \pending{n} instances the fault makes every test of
 the class fail.
-% Numbers: Phase 3 rerun with prefix units (decisions 10.17 §18); simulation on the stored classes gave 146
-% main-tier tasks and 184 instances before the size rule. The tasks in RQ5 have more tests and more often a reviewed input contract than the
+% Numbers: third Phase 3 run (decisions 10.17 §19); simulation on the stored classes gave 138 main-tier
+% tasks and 175 instances before the size rule; the earlier reference failures exclude 5 tasks.
+The tasks in RQ5 have more tests and more often a reviewed input contract than the
 other tasks. RQ5 therefore speaks about classes whose fault at least two tests can reveal, not about the
 benchmark as a whole.
 

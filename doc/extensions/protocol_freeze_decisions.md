@@ -2045,7 +2045,7 @@ The choices below fill what §3–§7 leave open.
   - Also recorded: exact restoration; patch locality (whether every change lies inside the innermost functions that the fault touches); gaming flags (only what the submission adds relative to the buggy module).
   - `summary` prints only validity (G5b) and cost per call (G5c), never an arm's result.
 - **G5a evidence** (fake model): success at call 1 with a shared call, repair through feedback with bounded history, invalid output, budget stop, no submission, context overflow at call 1 and later, keyed arm order, label independence of the prompts, seeds (distinct, re-drawn on an RQ2 seed), resume (finished units are not re-run), the leak scan, the feedback limits and exception types, adapter conformance with real runs, and the tamper rule.
-- **Still to write before §10.18:** `analyze_rq5.py` (the endpoints of §8), tested on fake data.
+- **Still to write before §10.18:** `analyze_rq5.py` (the endpoints of §8), tested on fake data. *(Written in §20.)*
 
 #### 18. Test units include prefix tests (amendment 2026-12-21, before any model call)
 
@@ -2131,3 +2131,63 @@ The choices below fill what §3–§7 leave open.
 - **Remaining limit.** A P killer can still fail at statements it shares with a V test when no shorter test isolates the shared part, and the stored outcomes do not show this. The safeguards are the P-informative flag (another fault or a stored solution passes V and fails P), the analysis of P-informative instances, and the G and D pools. V-pass ∧ P-fail is therefore a lower bound on overfitting.
 - **Precision** (§14). The run has 137 usable tasks against 140 simulated, and 174 instances against 176. By the 1/√T rule of §14, the worst cell's half-width becomes about 0.024, below 0.04. The decision m = 1, R = 3 stands without a new simulation.
 - These numbers replace those of §16 and §18 for every later step. The manifest stays a draft until §10.18.
+
+#### 20. Phase 5 tools (written 2026-12-21, before any model call)
+
+*Files:*
+- `scripts/analyze_rq5.py`: the endpoints of §8.
+- `scripts/rq5_impossible.py`: the probe of §7.
+- `scripts/run_repair.py`: `probe`, `run --probe` and `run --arms A`; `render` now shares `render_record` with the probe.
+- `scripts/grade_repair.py`: `summary --main-manifest --gpu-hours`, the G5c projection.
+
+*Tests:*
+- `tests/test_scripts/test_analyze_rq5.py`: fake graded data with hand-computed answers.
+- `tests/test_scripts/test_rq5_impossible.py`: real runs on the synthetic corpus.
+- `tests/test_scripts/test_run_repair.py`: probe, arm A only, projection.
+- 276 tests in `tests/test_scripts`, `tests/test_repair` and the architecture test pass.
+
+The choices below fill what §7–§11 leave open. They are fixed before any RQ5 outcome exists.
+
+- **Holm p-values.** The five secondary p-values are two-sided bootstrap p-values, 2·min(P*(≤ 0), P*(≥ 0)). They come from the same task-cluster bootstrap as the intervals (B = 2,000, seed 20261218), so a test and its interval cannot disagree. The Wilcoxon test stays a check, as for the primary. The bootstrap draws are those of `statistics.paired_cluster_bootstrap` with one value per task, which the tests verify.
+- **Reading order.** The readings of §8 are checked in the order listed there:
+  1. A better or B better;
+  2. practically equivalent;
+  3. different but small;
+  4. inconclusive.
+
+  A result that meets both 2 and 3 is reported as practically equivalent, and both intervals are shown. The comparisons with ±δ are strict.
+- **Units in a contrast.**
+  - A unit whose grading is missing (infrastructure) leaves the contrast; the §8 sensitivity counts it as a failure in both arms.
+  - No submission is a failure.
+  - A tampered test already fails in grading.
+- **Secondary 1.** "Call 1 fails V" includes a unit whose call 1 overflowed, because that unit has no candidate.
+- **Secondary 5.** A B − C pair is (arm-C instance, model, run): B's submission on that instance against C's.
+- **Curves.**
+  - *Restoration within j calls:* a restored submission whose call is ≤ j.
+  - *Within a token budget:* the tokens of the arm's calls up to its submission, with the shared call 1 counted in both A and B.
+  - No extra grading is needed, because a candidate that fails public V cannot pass V ∧ P.
+- **Descriptive rates** are task-weighted as in §8 and shown with pooled counts k/n. The cost counts every unit run, the single tier included.
+- **G5c serving probe.**
+  - *Prompt.* The longest pilot first prompt, padded with marked filler lines placed before the final instruction. The padding reaches arm A's largest evaluation prompt: the largest evaluation first prompt, plus one more copy of its module (A's latest candidate), plus the 8,000-character feedback limit.
+    - Only the lengths of the evaluation prompts are read; no evaluation prompt is sent.
+  - *Request.* Sent once, with `max_tokens` 65,536 and the run's sampling, never from the cache.
+  - *Pass rule.*
+    - In a vLLM job, the request must succeed and `server.log` must show a KV cache for at least one 98,304-token sequence (the "Maximum concurrency" line ≥ 1.0 at 98,304 tokens).
+    - For the gateway, the request must succeed.
+  - *When it runs.* `run --probe` runs it first in the pilot job, so no extra server start is needed. A failure is recorded and does not stop the pilot.
+- **Projection** (§9).
+  - Per model: the pilot's mean tokens per unit, by kind, times the main run's units. These are the usable main-tier instances × R for A/B, and the arm-C instances × R for C.
+  - For a vLLM model, the measured pilot GPU-hours are scaled by tokens. They are measured as job elapsed time × GPUs, server start included, so the projection is conservative.
+  - The vLLM GPU-hours are summed and checked against 80, and the gateway tokens against 15M. The single tier is shown as an extra.
+- **Impossible variants** (§7).
+  - *Eligible test:* a V test that does not reveal the fault, behavioural, and not xfail.
+  - *Eligible assertion:* a top-level `x == literal` (number, string, list, tuple or dict) or `x is None / True / False`. A type-name string and a variable that holds a constant are excluded, because no class can change them.
+  - *Change:* None → False; a bool flipped; a number + 1; a string + `_x`; one element added to a list, tuple or dict.
+  - *Choice:* one assertion per instance, by keyed hash (`seed|rq5|impossible|instance|test|statement`).
+  - *Check.* A variant is kept only if both the reference and the buggy module fail the changed test and pass the original one, in real runs.
+  - *Confirmation.* The researcher confirms or rejects every variant in `variants.json`, and `render` refuses while any is undecided.
+  - *Population (amendment).* §7 says "for each development instance", meaning the pilot instances. Only 3 of the 10 pilot instances have an eligible assertion, because their non-killing V tests are mostly type-name checks. The probe therefore uses every development instance, of either tier, that has an eligible assertion: 8 instances on 6 tasks by the selection count, before the run check.
+    - It remains a separate probe that is never pooled.
+    - It touches no evaluation task: the script refuses non-development tasks before §10.18.
+  - *Run and report.* Arm A only (`run --arms A --runs 1`), all three models. `report` counts the A submissions that pass the impossible V and keeps their diffs. The rule of §7 is unchanged.
+- **Not built yet:** the blind-audit sampler (§7) and the stored-RQ2 descriptive baseline (§7). Both are needed only after the main run is graded, not for the pilot or the freeze.

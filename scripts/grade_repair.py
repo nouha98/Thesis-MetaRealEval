@@ -2,7 +2,8 @@
 
     python scripts/grade_repair.py freeze --out results_tier2_ext/rq5/pilot
     sbatch --array=0-N scripts/slurm/submit_grade_repair.sh --manifest <draft.json> --instances-dir <dir> --out <out> [--double]
-    python scripts/grade_repair.py summary --out results_tier2_ext/rq5/pilot
+    python scripts/grade_repair.py summary --out results_tier2_ext/rq5/pilot \
+        [--main-manifest <eval draft.json> --gpu-hours qwen38-27b=<h> qwen36-35b=<h>]   # + the G5c projection
 
 Per task: the no-op (buggy module) and revert (reference) baselines of each instance, and every submission of
 every unit (arms A, B, C and the single-shot call 1) are graded once per distinct code: V and P (each test alone,
@@ -28,6 +29,7 @@ import ext_common as ec  # noqa: E402
 from meta_real_eval.repair import loop  # noqa: E402
 
 FROZEN = "frozen_submissions.json"
+GPU_HOURS_CEILING, GATEWAY_TOKENS_CEILING = 80.0, 15_000_000          # §9, adopted 2026-12-20 as maxima
 
 
 def sha(text: str) -> str:
@@ -190,6 +192,43 @@ def grade_all(args, cfg) -> int:
 # summary (validity and cost only)
 # ---------------------------------------------------------------------------
 
+def call_tokens(call: dict) -> int:
+    usage = (call.get("meta") or {}).get("usage") or {}
+    return usage.get("total_tokens") or (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
+
+
+def projection(out: Path, main_manifest: dict, runs: int, gpu_hours: dict) -> dict:
+    """G5c (§9, §11): measured pilot tokens per unit, scaled to the main run's units. A model with measured pilot
+    GPU-hours (vLLM: job elapsed x GPUs, server start included) is scaled by its tokens; the others (the gateway)
+    count tokens. Never reads a grade."""
+    usable = [i for i in main_manifest["instances"] if not i["excluded_size"]]
+    main = [i for i in usable if i["tier"] == "main"]
+    units = {"AB": len(main) * runs, "C": sum(bool(i.get("arm_c")) for i in main) * runs}
+    single_units = sum(i["tier"] == "single" for i in usable) * runs
+    tok = defaultdict(lambda: defaultdict(list))
+    for f in sorted(out.glob("runs/*/*/*/run_*.json")):
+        u = json.loads(f.read_text(encoding="utf-8"))
+        tok[u["model"]][u["kind"]].append(sum(call_tokens(c) for c in u["calls"]))
+    models = {}
+    for m, kinds in sorted(tok.items()):
+        per_unit = {k: sum(v) / len(v) for k, v in kinds.items()}
+        pilot_tokens = sum(sum(v) for v in kinds.values())
+        main_tokens = sum(per_unit.get(k, 0.0) * n for k, n in units.items())
+        rec = {"pilot_units": {k: len(v) for k, v in kinds.items()}, "tokens_per_unit": {k: round(x) for k, x in per_unit.items()},
+               "pilot_tokens": pilot_tokens, "main_tokens": round(main_tokens),
+               "single_tier_extra_tokens": round(per_unit.get("AB", 0.0) * single_units)}
+        if m in gpu_hours:
+            rec["pilot_gpu_hours"] = gpu_hours[m]
+            rec["main_gpu_hours"] = round(gpu_hours[m] * main_tokens / max(1, pilot_tokens), 1)
+        models[m] = rec
+    gpu = [r["main_gpu_hours"] for r in models.values() if "main_gpu_hours" in r]
+    gateway = sum(r["main_tokens"] for m, r in models.items() if m not in gpu_hours)
+    return {"main_units": units, "runs": runs, "models": models,
+            "vllm_gpu_hours": round(sum(gpu), 1), "gateway_tokens": gateway,
+            "within_ceiling": sum(gpu) <= GPU_HOURS_CEILING and gateway <= GATEWAY_TOKENS_CEILING,
+            "ceiling": {"gpu_hours": GPU_HOURS_CEILING, "gateway_tokens": GATEWAY_TOKENS_CEILING}}
+
+
 def summary(out: Path) -> dict:
     files = sorted((out / "graded").glob("*.json"))
     noop_v = noop_p = rev_ok = n_inst = 0
@@ -241,12 +280,20 @@ def main(argv=None) -> int:
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--shards", type=int, default=1)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--main-manifest", type=Path, help="summary: the evaluation draft manifest, for the G5c projection")
+    ap.add_argument("--runs", type=int, default=3, help="summary: R of the main run, for the projection")
+    ap.add_argument("--gpu-hours", nargs="*", default=[], help="summary: model=hours measured in the pilot (vLLM)")
     args = ap.parse_args(argv)
     if args.cmd == "freeze":
         print(json.dumps(freeze(args.out), indent=1))
         return 0
     if args.cmd == "summary":
-        print(json.dumps(summary(args.out), indent=1))
+        res = summary(args.out)
+        if args.main_manifest:
+            gpu = {k: float(v) for k, v in (x.split("=", 1) for x in args.gpu_hours)}
+            res["projection"] = projection(args.out, json.loads(args.main_manifest.read_text(encoding="utf-8")),
+                                           args.runs, gpu)
+        print(json.dumps(res, indent=1))
         return 0
     if not (args.manifest and args.instances_dir):
         raise SystemExit("ERROR: grade needs --manifest and --instances-dir")

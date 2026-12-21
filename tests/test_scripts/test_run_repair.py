@@ -78,7 +78,7 @@ def env(tmp_path, monkeypatch):
     cfg = SimpleNamespace(extensions=SimpleNamespace(seed=20261112), execution=SimpleNamespace(timeout_s=10.0),
                           rq2=SimpleNamespace(temperature=0.8, relations=["original", "control"], n_completions=5))
     args = Namespace(manifest=manifest, tier="main", tasks="all", out=tmp_path / "out", model="m", v_workers=2,
-                     max_tokens=65536, k=5, runs=2)
+                     max_tokens=65536, k=5, runs=2, arms="AB")
     return args, cfg
 
 
@@ -143,3 +143,92 @@ def test_scan_separates_v_overlap_from_leaks():
     assert len(hits) == 1 and hits[0].startswith("P body")  # P code elsewhere: a leak
     hits, _ = rp.scan(text + " test_p", v_file, ["test_p"], [], [], [])
     assert hits == ["P name test_p"]
+
+
+def test_arms_a_runs_only_arm_a(env):
+    """The impossible-variant probe (§7, §20): arm A only after the shared call 1."""
+    args, cfg = env
+    args.arms = "A"
+    asyncio.run(rp.run_model(args, cfg, SimpleNamespace(llm=None)))
+    u0 = json.loads((args.out / "runs" / "m" / "T" / "g1" / "run_0.json").read_text(encoding="utf-8"))
+    assert u0["order"] == ["A"] and {c["arm"] for c in u0["calls"]} == {"shared", "A"}
+    assert u0["submission"]["A"]["call"] == 2
+
+
+class ProbeClient:
+    seen, fail = [], None
+
+    def __init__(self, llm, cache):
+        pass
+
+    async def complete_detailed(self, model, messages, **kw):
+        ProbeClient.seen.append((messages, kw))
+        if ProbeClient.fail:
+            raise ProbeClient.fail
+        return SimpleNamespace(choices=["x" * 10], finish_reasons=["length"],
+                               meta={"usage": {"prompt_tokens": 6000, "completion_tokens": 65536}})
+
+
+def test_probe_pads_to_arm_a_bound_and_reads_the_kv_cache(tmp_path, monkeypatch):
+    """G5c (§11): the longest pilot prompt padded to arm A's largest evaluation prompt; the vLLM KV line."""
+    import meta_real_eval.core.cache as cache
+    import meta_real_eval.core.llm_client as lc
+    monkeypatch.setattr(lc, "InnkubeClient", ProbeClient)
+    monkeypatch.setattr(cache, "ResponseCache", lambda path: None)
+    monkeypatch.setenv("SLURM_JOB_ID", "77")
+    monkeypatch.setenv("INNKUBE_BASE_URL", "http://127.0.0.1:8000")
+    out, evals = tmp_path / "pilot", tmp_path / "evals"
+    (out / "prompts").mkdir(parents=True)
+    evals.mkdir()
+    small = loop.first_prompt(BUGGY, "def test_a(): pass\n", "1 of 1 tests fail.")
+    (out / "prompts" / "D__g.json").write_text(json.dumps({"instance_id": "D/g", "messages": small}), encoding="utf-8")
+    big_code = "class C:\n" + "    x = 1\n" * 2000
+    big = loop.first_prompt(big_code, "def test_a(): pass\n", "1 of 1 tests fail.")
+    for iid, m in (("E/1", small), ("E/2", big)):
+        (evals / f"{iid.replace('/', '__')}.json").write_text(json.dumps({"instance_id": iid, "messages": m}), encoding="utf-8")
+    target = sum(len(x["content"]) for x in big) + len(big_code) + loop.FEEDBACK_TOTAL_CHARS
+    log = tmp_path / "res" / "jobs" / "77" / "server.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("INFO GPU KV cache size: 783,456 tokens\nINFO Maximum concurrency for 98,304 tokens per request: 7.97x\n",
+                   encoding="utf-8")
+    llm_cfg = SimpleNamespace(llm=None, project=SimpleNamespace(output_dir=tmp_path / "res"))
+    cfg = SimpleNamespace(rq2=SimpleNamespace(temperature=0.8))
+    args = Namespace(out=out, probe_eval_prompts=evals, model="m", max_tokens=65536)
+    ProbeClient.seen, ProbeClient.fail = [], None
+    rec = asyncio.run(rp.probe(args, cfg, llm_cfg))
+    assert rec["passed"] and rec["target_instance"] == "E/2" and rec["target_chars"] == target
+    assert rec["kv"] == {"log": str(log), "found": True, "tokens_per_request": 98304, "max_concurrency": 7.97,
+                         "kv_cache_tokens": 783456}
+    msgs, kw = ProbeClient.seen[0]
+    sent = sum(len(m["content"]) for m in msgs)
+    assert target <= sent < target + 2 * len(rp.PAD_LINE.format(0)) and kw["max_tokens"] == 65536
+    assert msgs[-1]["content"].endswith(loop.INSTRUCTION) and rp.PAD_HEAD in msgs[-1]["content"]
+    assert json.loads((out / "probe" / "m_77.json").read_text(encoding="utf-8"))["passed"]
+    # a context error fails the probe; so does a KV cache below one full-length sequence
+    err = RuntimeError("maximum context length is 98304 tokens")
+    err.status_code = 400
+    ProbeClient.fail = err
+    assert asyncio.run(rp.probe(args, cfg, llm_cfg))["overflow"] is True
+    ProbeClient.fail = None
+    log.write_text("Maximum concurrency for 98,304 tokens per request: 0.60x\n", encoding="utf-8")
+    assert asyncio.run(rp.probe(args, cfg, llm_cfg))["passed"] is False
+
+
+def test_projection_scales_pilot_tokens_to_the_main_run(tmp_path):
+    """G5c (§9, §11): tokens per unit from the pilot x main units; vLLM GPU-hours scaled by tokens."""
+    out = tmp_path / "o"
+    for model, kind, leaf, run, tokens in (("q", "AB", "g1", 0, 1000), ("q", "AB", "g1", 1, 1000), ("q", "C", "C", 0, 500),
+                                           ("g", "AB", "g1", 0, 2000)):
+        f = out / "runs" / model / "T" / leaf / f"run_{run}.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"model": model, "kind": kind, "calls": [{"meta": {"usage": {"total_tokens": tokens}}}]}),
+                     encoding="utf-8")
+    insts = ([{"tier": "main", "excluded_size": False, "arm_c": i < 4} for i in range(10)]
+             + [{"tier": "main", "excluded_size": True, "arm_c": False}] + [{"tier": "single", "excluded_size": False}] * 5)
+    p = gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 2.0})
+    assert p["main_units"] == {"AB": 30, "C": 12}
+    q, g = p["models"]["q"], p["models"]["g"]
+    assert q["main_tokens"] == 30 * 1000 + 12 * 500 and q["main_gpu_hours"] == pytest.approx(2.0 * 36000 / 2500)
+    assert q["single_tier_extra_tokens"] == 15 * 1000 and g["main_tokens"] == 60000 and "main_gpu_hours" not in g
+    assert p["gateway_tokens"] == 60000 and p["within_ceiling"] is True
+    assert gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 6.0})["within_ceiling"] is False   # 86.4 h

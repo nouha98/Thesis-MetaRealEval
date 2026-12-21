@@ -6,7 +6,12 @@
     # one model per job (vLLM: launch_vllm_generate.sh ... --max-model-len 98304 --run "scripts/run_repair.py run ...";
     # gemma: the gateway)
     python scripts/run_repair.py run --manifest <draft.json> --out results_tier2_ext/rq5/pilot \
-        --llm-config config/tier2_runs/full_vllm-qwen38.yaml --model qwen38-27b [--runs 3] [--tier main]
+        --llm-config config/tier2_runs/full_vllm-qwen38.yaml --model qwen38-27b [--runs 3] [--tier main] [--probe]
+    # G5c serving probe alone (also run first by `run --probe`): the longest pilot first prompt, padded to arm A's
+    # largest evaluation prompt, with max_tokens 65,536; inside a vLLM job also the KV-cache line of server.log
+    python scripts/run_repair.py probe --manifest <draft.json> --out results_tier2_ext/rq5/pilot --llm-config ... --model ...
+    # impossible-variant probe (decisions 10.17 §7, §20): arm A only
+    python scripts/run_repair.py run --arms A --runs 1 --manifest results_tier2_ext/rq5/impossible/manifest.json ...
 
 Units: arms A+B per (instance, model, run) and arm C per (arm-C instance's task, model, run), in a keyed order.
 Each unit is written to runs/<model>/<task>/<group | C>/run_<r>.json when it completes; an existing file is
@@ -18,9 +23,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import hashlib
 import json
+import math
 import os
+import re
 import sys
 import time
 from collections import defaultdict
@@ -87,41 +95,54 @@ def render(args, cfg) -> dict:
     for lab, ins in sorted(by_task.items()):
         task = tasks[lab]
         codes = {m["id"]: c for m, c in mutant_programs(lab, task, bench, groups, baseline)}
-        tf = json.loads((args.instances_dir / lab / "instances.json").read_text(encoding="utf-8"))
-        pool = (tf.get("g_hidden") or {}).get("pool")
-        g_texts = ["\n".join(s["src"] for s in e["scenario"]["steps"]) for e in (pool or {}).get("entries", [])]
+        g_texts = pool_texts(args.instances_dir, lab)
         for inst in ins:
             buggy = codes[inst["group_id"]]
             if hashlib.sha256(buggy.encode()).hexdigest() != inst["code_sha256"]:
                 problems.append(f"{inst['instance_id']}: buggy code differs from the manifest")
                 continue
             v_file = subset_test_file(task.test_code, set(inst["v_tests"]))
-            v0 = public_v(bench, task, buggy, v_file, inst["v_tests"], cfg.execution.timeout_s)
-            msgs = loop.first_prompt(buggy, v_file, loop.format_feedback(v0))
-            p_bodies = list(test_sources(task.test_code, set(inst["p_tests"])).values())
-            hits, in_v = scan(msgs[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts,
-                              loop.reference_side_lines(task.reference_code, buggy))
-            rec = {"instance_id": inst["instance_id"], "messages": msgs, "prompt_sha256": loop.prompt_sha(msgs),
-                   "v_tests": inst["v_tests"], "v_file": v_file, "buggy_v": strip_stdout(v0),
-                   "buggy_fails_v": not all(r["passed"] for r in v0), "leak_hits": hits, "p_code_in_v_tests": in_v,
-                   "prompt_tokens_rendered": round(len(msgs[-1]["content"] + msgs[0]["content"]) / 3),
-                   "prompt_tokens_est": inst["prompt_tokens_est"]}
-            if inst.get("arm_c"):
-                c = loop.c_prompt(task.prompt, v_file)
-                rec.update(c_messages=c, c_prompt_sha256=loop.prompt_sha(c),
-                           # the skeleton and V tests cannot hold the reference; P and G are checked
-                           c_leak_hits=scan(c[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts, [])[0])
-            for h in hits + rec.get("c_leak_hits", []):
-                problems.append(f"{inst['instance_id']}: leak {h}")
-            if not rec["buggy_fails_v"]:
-                problems.append(f"{inst['instance_id']}: the buggy module passes V (no-op must fail V)")
-            if rec["prompt_tokens_rendered"] > inst["prompt_tokens_est"]:
-                problems.append(f"{inst['instance_id']}: rendered prompt above the Phase 3 upper bound")
+            rec, probs = render_record(bench, task, inst, buggy, v_file, g_texts, cfg.execution.timeout_s)
+            problems += probs
             (out / f"{safe(inst['instance_id'])}.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
             n += 1
     if problems:
         raise SystemExit("CHECK FAILED:\n  " + "\n  ".join(problems[:30]))
     return {"rendered": n, "tasks": len(by_task), "out": str(out)}
+
+
+def pool_texts(instances_dir: Path, lab: str) -> list[str]:
+    """The scenario sources of the task's stored G pool, for the leak scan."""
+    tf = json.loads((instances_dir / lab / "instances.json").read_text(encoding="utf-8"))
+    pool = (tf.get("g_hidden") or {}).get("pool")
+    return ["\n".join(s["src"] for s in e["scenario"]["steps"]) for e in (pool or {}).get("entries", [])]
+
+
+def render_record(bench, task, inst: dict, buggy: str, v_file: str, g_texts: list[str],
+                  timeout_s: float) -> tuple[dict, list[str]]:
+    """The stored first prompt (and C prompt) of one instance, with the leak scan, the no-op check and the size
+    check (§17). Returns the record and the problems that stop `render`."""
+    v0 = public_v(bench, task, buggy, v_file, inst["v_tests"], timeout_s)
+    msgs = loop.first_prompt(buggy, v_file, loop.format_feedback(v0))
+    p_bodies = list(test_sources(task.test_code, set(inst["p_tests"])).values())
+    hits, in_v = scan(msgs[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts,
+                      loop.reference_side_lines(task.reference_code, buggy))
+    rec = {"instance_id": inst["instance_id"], "messages": msgs, "prompt_sha256": loop.prompt_sha(msgs),
+           "v_tests": inst["v_tests"], "v_file": v_file, "buggy_v": strip_stdout(v0),
+           "buggy_fails_v": not all(r["passed"] for r in v0), "leak_hits": hits, "p_code_in_v_tests": in_v,
+           "prompt_tokens_rendered": round(len(msgs[-1]["content"] + msgs[0]["content"]) / 3),
+           "prompt_tokens_est": inst["prompt_tokens_est"]}
+    if inst.get("arm_c"):
+        c = loop.c_prompt(task.prompt, v_file)
+        rec.update(c_messages=c, c_prompt_sha256=loop.prompt_sha(c),
+                   # the skeleton and V tests cannot hold the reference; P and G are checked
+                   c_leak_hits=scan(c[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts, [])[0])
+    problems = [f"{inst['instance_id']}: leak {h}" for h in hits + rec.get("c_leak_hits", [])]
+    if not rec["buggy_fails_v"]:
+        problems.append(f"{inst['instance_id']}: the buggy module passes V (no-op must fail V)")
+    if rec["prompt_tokens_rendered"] > inst["prompt_tokens_est"]:
+        problems.append(f"{inst['instance_id']}: rendered prompt above the Phase 3 upper bound")
+    return rec, problems
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +229,8 @@ async def run_model(args, cfg, llm_cfg) -> dict:
             res = await loop.run_c(ask, run_v, extract, p["c_messages"], k=args.k)
         else:
             order = ("A", "B") if key(cfg.extensions.seed, SEED_TAG, "arms", label, args.model, run) % 2 == 0 else ("B", "A")
+            if args.arms == "A":                           # impossible-variant probe: arm A only (§7)
+                order = ("A",)
             res = await loop.run_unit(ask, run_v, extract, p["messages"], k=args.k, order=order)
         for c in res["calls"]:
             c["v"] = strip_stdout(c["v"])
@@ -227,6 +250,98 @@ async def run_model(args, cfg, llm_cfg) -> dict:
             "skipped": results.count("skipped")}
 
 
+# ---------------------------------------------------------------------------
+# probe (G5c, §11): serving context and the KV cache, before the pilot units
+# ---------------------------------------------------------------------------
+
+PAD_HEAD = "The lines below only fill the context for a serving check; ignore them."
+PAD_LINE = "# filler line {:05d}: abcdefghijklmnopqrstuvwxyz 0123456789\n"
+SERVED_LEN = 98_304
+_KV_CONC = re.compile(r"Maximum concurrency for ([\d,]+) tokens per request: ([\d.]+)x")
+_KV_SIZE = re.compile(r"GPU KV cache size: ([\d,]+) tokens")
+
+
+def _chars(msgs: list[dict]) -> int:
+    return sum(len(m["content"]) for m in msgs)
+
+
+def _module_chars(user: str) -> int:
+    m = re.search(r"```python\n(.*?)```", user, re.S)
+    return len(m.group(1)) if m else 0
+
+
+def probe_target(eval_prompts: list[dict]) -> tuple[int, str]:
+    """Arm A's largest prompt over the evaluation instances (§4): the first prompt, one more copy of the module
+    (the latest candidate) and the feedback limit. Only lengths are read; no evaluation prompt is sent."""
+    size = {r["instance_id"]: _chars(r["messages"]) + _module_chars(r["messages"][-1]["content"])
+            + loop.FEEDBACK_TOTAL_CHARS for r in eval_prompts}
+    iid = max(sorted(size), key=size.get)
+    return size[iid], iid
+
+
+def probe_messages(pilot_prompts: list[dict], target_chars: int) -> tuple[list[dict], str]:
+    """The longest pilot first prompt, padded with filler lines before its final instruction to target_chars."""
+    base = max(sorted(pilot_prompts, key=lambda r: r["instance_id"]), key=lambda r: _chars(r["messages"]))
+    msgs = copy.deepcopy(base["messages"])
+    head, sep, instruction = msgs[-1]["content"].rpartition("\n\n")
+    need = target_chars - _chars(msgs) - len(PAD_HEAD) - 3
+    n = max(0, math.ceil(need / len(PAD_LINE.format(0))))
+    if n:
+        pad = "\n\n" + PAD_HEAD + "\n" + "".join(PAD_LINE.format(i) for i in range(n)).rstrip("\n")
+        msgs[-1]["content"] = head + pad + sep + instruction
+    return msgs, base["instance_id"]
+
+
+def server_kv(log: Path) -> dict:
+    """The vLLM start-up lines that show how many full-length sequences the KV cache holds."""
+    if not log.is_file():
+        return {"log": str(log), "found": False}
+    text = log.read_text(encoding="utf-8", errors="replace")
+    conc, size = _KV_CONC.findall(text), _KV_SIZE.findall(text)
+    out = {"log": str(log), "found": bool(conc)}
+    if conc:
+        out.update(tokens_per_request=int(conc[-1][0].replace(",", "")), max_concurrency=float(conc[-1][1]))
+    if size:
+        out["kv_cache_tokens"] = int(size[-1].replace(",", ""))
+    return out
+
+
+async def probe(args, cfg, llm_cfg) -> dict:
+    from meta_real_eval.core.cache import ResponseCache
+    from meta_real_eval.core.llm_client import InnkubeClient
+    read = lambda d: [json.loads(f.read_text(encoding="utf-8")) for f in sorted(d.glob("*.json"))]  # noqa: E731
+    pilot, evals = read(args.out / "prompts"), read(args.probe_eval_prompts)
+    if not pilot or not evals:
+        raise SystemExit("ERROR: probe needs the rendered pilot prompts and the evaluation prompts")
+    target, target_iid = probe_target(evals)
+    msgs, base_iid = probe_messages(pilot, target)
+    job = os.environ.get("SLURM_JOB_ID", "local")
+    base_url = os.environ.get("INNKUBE_BASE_URL", "")
+    vllm = base_url.startswith(("http://127.0.0.1", "http://localhost"))
+    client = InnkubeClient(llm_cfg.llm, ResponseCache(args.out / "probe" / "llm_cache"))
+    rec = {"model": args.model, "job": job, "endpoint": base_url, "pilot_prompt": base_iid, "target_instance": target_iid,
+           "target_chars": target, "prompt_chars": _chars(msgs), "max_tokens": args.max_tokens, "error": None,
+           "overflow": False}
+    t0 = time.monotonic()
+    try:
+        r = await client.complete_detailed(args.model, msgs, temperature=cfg.rq2.temperature, max_tokens=args.max_tokens,
+                                           n=1, seed=loop.request_seed("probe", args.model, 0, "probe", 1),
+                                           cache_salt=f"rq5-probe:{job}:{time.time()}")      # never a cache replay
+        rec.update(usage=r.meta.get("usage"), finish_reason=(r.finish_reasons or [None])[0],
+                   completion_chars=len((r.choices or [""])[0]))
+    except Exception as exc:
+        rec.update(error=f"{type(exc).__name__}: {exc}"[:500], overflow=overflow_error(exc))
+    rec["seconds"] = round(time.monotonic() - t0, 1)
+    rec["kv"] = server_kv(Path(llm_cfg.project.output_dir) / "jobs" / job / "server.log") if vllm else None
+    kv_ok = rec["kv"] is None or (rec["kv"]["found"] and rec["kv"]["tokens_per_request"] >= SERVED_LEN
+                                  and rec["kv"]["max_concurrency"] >= 1.0)
+    rec["passed"] = rec["error"] is None and kv_ok
+    f = args.out / "probe" / f"{args.model}_{job}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    return rec
+
+
 def write_manifest(args, llm_cfg) -> None:
     from meta_real_eval.benchmarks import realclasseval_repair
     from meta_real_eval.core.provenance import write_run_manifest
@@ -238,13 +353,13 @@ def write_manifest(args, llm_cfg) -> None:
                        seeds={"rule": "sha256(20261112|rq5|instance|model|run|arm|call) mod 2^31, re-drawn on an RQ2 seed"},
                        settings={"model": args.model, "model_config": m.model_dump(mode="json") if m else None,
                                  "endpoint": os.environ.get("INNKUBE_BASE_URL"), "max_tokens": args.max_tokens,
-                                 "runs": args.runs, "k": args.k, "tier": args.tier, "tasks": args.tasks,
+                                 "runs": args.runs, "k": args.k, "tier": args.tier, "tasks": args.tasks, "arms": args.arms,
                                  "system_sha256": hashlib.sha256(loop.SYSTEM.encode()).hexdigest()})
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["render", "run"])
+    ap.add_argument("cmd", choices=["render", "run", "probe"])
     ap.add_argument("--config", type=Path, default=Path("config/tier2_extensions.yaml"))
     ap.add_argument("--manifest", type=Path, required=True)
     ap.add_argument("--instances-dir", type=Path, help="render: the Phase 3 per-task files (G pools for the leak scan)")
@@ -257,6 +372,10 @@ def main(argv=None) -> int:
     ap.add_argument("--k", type=int, default=loop.K_CALLS)
     ap.add_argument("--max-tokens", type=int, default=65536)
     ap.add_argument("--v-workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--arms", choices=["AB", "A"], default="AB", help="A: arm A only (impossible-variant probe)")
+    ap.add_argument("--probe", action="store_true", help="run: the G5c serving probe first")
+    ap.add_argument("--probe-eval-prompts", type=Path, default=Path("results_tier2_ext/rq5/main/prompts"),
+                    help="probe: rendered evaluation prompts (lengths only) for the target size")
     args = ap.parse_args(argv)
     import dataclasses
     from meta_real_eval.core import canary
@@ -273,12 +392,18 @@ def main(argv=None) -> int:
         from meta_real_eval.core.config import Config
         load_dotenv()                                   # gateway credentials (gemma); a vLLM job sets its own
         if not (args.llm_config and args.model):
-            raise SystemExit("ERROR: run needs --llm-config and --model")
+            raise SystemExit(f"ERROR: {args.cmd} needs --llm-config and --model")
         llm_cfg = Config.from_yaml(args.llm_config)
         if args.model not in llm_cfg.model_ids():
             raise SystemExit(f"ERROR: {args.llm_config} does not list {args.model}")
-        write_manifest(args, llm_cfg)
-        res = asyncio.run(run_model(args, cfg, llm_cfg))
+        if args.cmd == "probe" or args.probe:
+            res = asyncio.run(probe(args, cfg, llm_cfg))
+            print(json.dumps({"probe": res}, indent=1), flush=True)     # G5c evidence; the pilot units still run
+        if args.cmd == "run":
+            write_manifest(args, llm_cfg)
+            res = asyncio.run(run_model(args, cfg, llm_cfg))
+        else:
+            return 0 if res["passed"] else 1
     print(json.dumps(res, indent=1))
     return 0
 

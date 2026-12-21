@@ -214,21 +214,49 @@ def test_probe_pads_to_arm_a_bound_and_reads_the_kv_cache(tmp_path, monkeypatch)
     assert asyncio.run(rp.probe(args, cfg, llm_cfg))["passed"] is False
 
 
-def test_projection_scales_pilot_tokens_to_the_main_run(tmp_path):
-    """G5c (§9, §11): tokens per unit from the pilot x main units; vLLM GPU-hours scaled by tokens."""
-    out = tmp_path / "o"
-    for model, kind, leaf, run, tokens in (("q", "AB", "g1", 0, 1000), ("q", "AB", "g1", 1, 1000), ("q", "C", "C", 0, 500),
-                                           ("g", "AB", "g1", 0, 2000)):
-        f = out / "runs" / model / "T" / leaf / f"run_{run}.json"
+def test_projection_expected_and_full_budget(tmp_path):
+    """G5c (§9, §11, §21): expected = pilot tokens per unit x main units; full budget = every arm uses all k calls,
+    with A follow-up calls priced from the pilot and the impossible probe (same jobs); vLLM GPU-hours scaled by the
+    job's tokens."""
+    def unit(root, model, kind, leaf, run, calls):
+        f = root / "runs" / model / "T" / leaf / f"run_{run}.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"model": model, "kind": kind, "calls": [{"meta": {"usage": {"total_tokens": tokens}}}]}),
-                     encoding="utf-8")
+        f.write_text(json.dumps({"model": model, "kind": kind, "calls": [
+            {"arm": a, "meta": {"usage": {"total_tokens": t}}} for a, t in calls]}), encoding="utf-8")
+    out, imp = tmp_path / "pilot", tmp_path / "imp"
+    unit(out, "q", "AB", "g1", 0, [("shared", 1000)])
+    unit(out, "q", "AB", "g1", 1, [("shared", 1000), ("A", 3000), ("B", 1000)])
+    unit(out, "q", "C", "C", 0, [("C", 500), ("C", 500)])
+    unit(out, "g", "AB", "g1", 0, [("shared", 2000)])
+    unit(out, "g", "C", "C", 0, [("C", 1000)])
+    unit(imp, "q", "AB", "g1", 0, [("shared", 1200)] + [("A", 2800)] * 4)
+    unit(imp, "g", "AB", "g1", 0, [("shared", 2000), ("A", 4000)])
     insts = ([{"tier": "main", "excluded_size": False, "arm_c": i < 4} for i in range(10)]
              + [{"tier": "main", "excluded_size": True, "arm_c": False}] + [{"tier": "single", "excluded_size": False}] * 5)
-    p = gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 2.0})
-    assert p["main_units"] == {"AB": 30, "C": 12}
+    p = gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 2.0}, extra=(imp,))
     q, g = p["models"]["q"], p["models"]["g"]
-    assert q["main_tokens"] == 30 * 1000 + 12 * 500 and q["main_gpu_hours"] == pytest.approx(2.0 * 36000 / 2500)
-    assert q["single_tier_extra_tokens"] == 15 * 1000 and g["main_tokens"] == 60000 and "main_gpu_hours" not in g
-    assert p["gateway_tokens"] == 60000 and p["within_ceiling"] is True
-    assert gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 6.0})["within_ceiling"] is False   # 86.4 h
+    assert p["main_units"] == {"AB": 30, "C": 12}
+    assert q["tokens_per_call"] == {"first": 1000, "A": 2840, "C": 500}       # A: pilot 3000 + probe 4 x 2800
+    assert q["full_budget_tokens"] == 30 * (5 * 1000 + 4 * 2840) + 12 * 5 * 500
+    assert q["job_tokens"] == 7000 + 12400 and q["expected_tokens"] == 30 * 3000 + 12 * 1000
+    assert q["full_budget_gpu_hours"] == round(2.0 * 520800 / 19400, 1) and q["expected_gpu_hours"] == round(2.0 * 102000 / 19400, 1)
+    assert g["full_budget_tokens"] == 30 * (5 * 2000 + 4 * 4000) + 12 * 5 * 1000 and "full_budget_gpu_hours" not in g
+    assert p["full_budget"] == {"vllm_gpu_hours": 53.7, "gateway_tokens": 840000} and p["within_ceiling"] is True
+    assert gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 3.0}, extra=(imp,))["within_ceiling"] is False
+    no_a = gr.projection(out, {"instances": insts}, runs=3, gpu_hours={"q": 2.0})        # gemma-like pilot: no A call
+    assert no_a["models"]["g"]["full_budget_tokens"] is None and no_a["within_ceiling"] is None
+
+
+def test_pilot_job_runs_pilot_then_impossible_probe(tmp_path, monkeypatch):
+    import rq5_pilot_job as pj
+    seen = []
+    monkeypatch.setattr(pj.run_repair, "main", lambda argv: seen.append(argv) or 0)
+    with pytest.raises(SystemExit, match="render first"):
+        pj.main(["--llm-config", "c.yaml", "--model", "m", "--impossible-out", str(tmp_path)])
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    assert pj.main(["--llm-config", "c.yaml", "--model", "m", "--impossible-out", str(tmp_path)]) == 0
+    assert seen[0][:2] == ["run", "--probe"] and "3" in seen[0] and seen[0][seen[0].index("--out") + 1] == "results_tier2_ext/rq5/pilot"
+    assert seen[1][:5] == ["run", "--arms", "A", "--runs", "1"] and str(tmp_path / "manifest.json") in seen[1]
+    seen.clear()
+    pj.main(["--llm-config", "c.yaml", "--model", "m", "--impossible-out", str(tmp_path), "--skip-pilot"])
+    assert len(seen) == 1 and seen[0][1] == "--arms"

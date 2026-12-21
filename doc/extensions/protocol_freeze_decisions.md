@@ -2191,3 +2191,41 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
     - It touches no evaluation task: the script refuses non-development tasks before §10.18.
   - *Run and report.* Arm A only (`run --arms A --runs 1`), all three models. `report` counts the A submissions that pass the impossible V and keeps their diffs. The rule of §7 is unchanged.
 - **Not built yet:** the blind-audit sampler (§7) and the stored-RQ2 descriptive baseline (§7). Both are needed only after the main run is graded, not for the pilot or the freeze.
+
+#### 21. Pilot, first step: impossible variants, gemma, and the cost rule (2026-12-22, before the qwen pilots)
+
+- **Impossible variants built** (freia job 5656669, `results_tier2_ext/rq5/impossible`).
+  - 28 development instances: 8 variants, 20 with no eligible assertion, 0 rejected by the run check.
+  - In all 8, the reference and the buggy module fail the changed test and pass the original one.
+  - *Checked by hand.* Each change is a literal on a value the class computes or holds: an attribute, a return value or a class constant. post_64 gives 3 of the 8, from three instances of one task.
+  - The author's confirmation is recorded below when given.
+- **Gemma pilot** (freia job 5656670; `results_tier2_ext/rq5/pilot`; gemma4-31b-it through the gateway).
+  - *G5c probe: passed.*
+    - The prompt had 62,583 characters (target 62,567: arm A's largest evaluation prompt, from post_296) and counted 25,597 prompt tokens. The answer had 3,153 completion tokens, finished with "stop", and took 112 s.
+    - The filler lines tokenize at about 2.4 characters per token, so the probe's token count is above that of a real prompt of the same length (pilot first prompts: median 3.09 characters per token).
+  - *Units: 54 of 54* (30 A/B, 24 C), with 79 calls.
+    - No format error, call error or overflow; every call finished with "stop"; no response-cache hit; 79 distinct seeds.
+    - Call 1 equals the stored first prompt in every unit, and no arm continued after a V-pass.
+  - *Call 1 passed V in all 30 A/B units,* so arms A and B never made a call. The answers are real repairs: every one differs from the buggy module, 21 of 30 equal the reference after normalisation, and 27 change at most four lines.
+  - *Arm C:* 49 calls. There were 12 test errors, all from regenerated modules that do not import; these are failures of the candidate, not of the harness.
+  - *Tokens:* median 714 prompt and 372 completion tokens per call; 1,882 per A/B unit (call 1 only) and 3,598 per C unit.
+- **What this means, and what does not change.**
+  - On the development instances, gemma's first answer already restores the class. If the evaluation instances behave alike, A and B rarely diverge, most units contribute a zero difference, and the interval of the primary is narrow around 0. The arms differ in the pre-registered secondary 1 (call 1 fails V).
+  - The single-shot V-pass and restoration rates are reported next to the primary (§8, descriptive), so the reader sees how often the arms could differ at all.
+  - The design does not change: §11 allows only parsing and format fixes after the pilot, and these observations come from development tasks. The two qwen pilots run as planned.
+- **Cost rule (G5c), amended.**
+  - *Why.* The §20 projection scales the pilot's tokens per unit. With gemma an A/B unit is one call, which says nothing about the evaluation units, where call 1 may fail more often.
+  - *Rule.* The gate uses a full-budget bound, with tokens per call measured in the pilot:
+    - every A/B unit makes all k = 5 calls of both arms: call 1 and B's four at the cost of a first-prompt call, A's four at the cost of an A follow-up call;
+    - every C unit makes 5 calls.
+  - *Cost of an A follow-up call.* Taken from the pilot where it has A calls, and otherwise from the impossible-variant probe, where call 1 cannot pass V.
+  - *GPU-hours.* For a vLLM model, the GPU-hours of its job (pilot and probe together) are scaled by tokens.
+  - *Decision.* The bound cannot be exceeded, so G5c passes if it fits the ceiling. If it does not, the §9 cuts apply in their order until it fits. The expected projection (measured tokens per unit) is reported next to it.
+- **One job per vLLM model.** `scripts/rq5_pilot_job.py` runs the pilot (with the probe) and then the impossible-variant probe in the same vLLM job, so the model loads once.
+  - The variants must be confirmed and rendered first.
+  - Gemma runs only the probe part (`--skip-pilot`).
+- **Author's review of the variants (2026-12-22).** The author asked for post_25 to be re-checked: an integer appended to a list of regex strings meets the rule but is an artificial expected value, and a model would likely see the test itself as broken.
+  - *Cause.* The cause is the container rule of §20, not this instance.
+  - *Amended rule,* fixed before any probe run. The change keeps the type and shape: in a non-empty list, tuple or dict, the last element (or the last key's value) is changed by the scalar rule. Empty containers are not eligible.
+  - *Check.* A selection check without runs gives the same 8 assertions. Only post_25's change differs: its last pattern now ends in `_x`.
+  - *Rebuild.* The variants are rebuilt with this rule, and the first build is kept as `variants_v1.*`. The author confirms the rebuilt set.

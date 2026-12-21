@@ -3,7 +3,7 @@
     python scripts/grade_repair.py freeze --out results_tier2_ext/rq5/pilot
     sbatch --array=0-N scripts/slurm/submit_grade_repair.sh --manifest <draft.json> --instances-dir <dir> --out <out> [--double]
     python scripts/grade_repair.py summary --out results_tier2_ext/rq5/pilot \
-        [--main-manifest <eval draft.json> --gpu-hours qwen38-27b=<h> qwen36-35b=<h>]   # + the G5c projection
+        [--main-manifest <eval draft.json> --gpu-hours qwen38-27b=<h> qwen36-35b=<h> --extra-runs <impossible dir>]
 
 Per task: the no-op (buggy module) and revert (reference) baselines of each instance, and every submission of
 every unit (arms A, B, C and the single-shot call 1) are graded once per distinct code: V and P (each test alone,
@@ -197,35 +197,60 @@ def call_tokens(call: dict) -> int:
     return usage.get("total_tokens") or (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
 
 
-def projection(out: Path, main_manifest: dict, runs: int, gpu_hours: dict) -> dict:
-    """G5c (§9, §11): measured pilot tokens per unit, scaled to the main run's units. A model with measured pilot
-    GPU-hours (vLLM: job elapsed x GPUs, server start included) is scaled by its tokens; the others (the gateway)
-    count tokens. Never reads a grade."""
+def projection(out: Path, main_manifest: dict, runs: int, gpu_hours: dict, extra: tuple = ()) -> dict:
+    """G5c (§9, §11, §21). Two numbers per model, never from a grade:
+    * expected: the pilot's mean tokens per unit (by kind) x the main run's units;
+    * full budget (decides the gate, §21): every A/B unit makes all k calls of each arm (the shared call and B's
+      k − 1 at the cost of a first-prompt call, A's k − 1 at the cost of an A follow-up call), every C unit k calls.
+    `extra` are run dirs of the same jobs (the impossible-variant probe): their tokens count in the job total, and
+    their A follow-up calls give the cost of an A call where the pilot made none. A model with measured pilot
+    GPU-hours (vLLM: job elapsed x GPUs, server start included) is scaled by tokens; the gateway counts tokens."""
+    k = loop.K_CALLS
     usable = [i for i in main_manifest["instances"] if not i["excluded_size"]]
     main = [i for i in usable if i["tier"] == "main"]
     units = {"AB": len(main) * runs, "C": sum(bool(i.get("arm_c")) for i in main) * runs}
     single_units = sum(i["tier"] == "single" for i in usable) * runs
-    tok = defaultdict(lambda: defaultdict(list))
-    for f in sorted(out.glob("runs/*/*/*/run_*.json")):
-        u = json.loads(f.read_text(encoding="utf-8"))
-        tok[u["model"]][u["kind"]].append(sum(call_tokens(c) for c in u["calls"]))
+    per_kind, calls, job = defaultdict(lambda: defaultdict(list)), defaultdict(lambda: defaultdict(list)), Counter()
+    for d, is_pilot in [(out, True)] + [(Path(x), False) for x in extra]:
+        for f in sorted(d.glob("runs/*/*/*/run_*.json")):
+            u = json.loads(f.read_text(encoding="utf-8"))
+            if is_pilot:
+                per_kind[u["model"]][u["kind"]].append(sum(call_tokens(c) for c in u["calls"]))
+            for c in u["calls"]:
+                kind = "first" if c["arm"] in ("shared", "B") else c["arm"]
+                if is_pilot or kind == "A":
+                    calls[u["model"]][kind].append(call_tokens(c))
+                job[u["model"]] += call_tokens(c)
+    mean = lambda xs: sum(xs) / len(xs) if xs else None  # noqa: E731
     models = {}
-    for m, kinds in sorted(tok.items()):
-        per_unit = {k: sum(v) / len(v) for k, v in kinds.items()}
-        pilot_tokens = sum(sum(v) for v in kinds.values())
-        main_tokens = sum(per_unit.get(k, 0.0) * n for k, n in units.items())
-        rec = {"pilot_units": {k: len(v) for k, v in kinds.items()}, "tokens_per_unit": {k: round(x) for k, x in per_unit.items()},
-               "pilot_tokens": pilot_tokens, "main_tokens": round(main_tokens),
-               "single_tier_extra_tokens": round(per_unit.get("AB", 0.0) * single_units)}
+    for m in sorted(per_kind):
+        per_unit = {kd: mean(v) for kd, v in per_kind[m].items()}
+        per_call = {kd: mean(calls[m][kd]) for kd in ("first", "A", "C")}
+        expected = sum((per_unit.get(kd) or 0.0) * n for kd, n in units.items())
+        full = (None if per_call["first"] is None or per_call["A"] is None or (units["C"] and per_call["C"] is None) else
+                units["AB"] * (k * per_call["first"] + (k - 1) * per_call["A"]) + units["C"] * k * (per_call["C"] or 0.0))
+        rec = {"pilot_units": {kd: len(v) for kd, v in per_kind[m].items()},
+               "tokens_per_unit": {kd: round(x) for kd, x in per_unit.items()},
+               "tokens_per_call": {kd: None if x is None else round(x) for kd, x in per_call.items()},
+               "job_tokens": job[m], "expected_tokens": round(expected),
+               "full_budget_tokens": None if full is None else round(full),
+               "single_tier_extra_full_budget_tokens": None if full is None else
+               round(single_units * (k * per_call["first"] + (k - 1) * per_call["A"]))}
         if m in gpu_hours:
-            rec["pilot_gpu_hours"] = gpu_hours[m]
-            rec["main_gpu_hours"] = round(gpu_hours[m] * main_tokens / max(1, pilot_tokens), 1)
+            scale = gpu_hours[m] / max(1, job[m])
+            rec.update(pilot_gpu_hours=gpu_hours[m], expected_gpu_hours=round(scale * expected, 1),
+                       full_budget_gpu_hours=None if full is None else round(scale * full, 1))
         models[m] = rec
-    gpu = [r["main_gpu_hours"] for r in models.values() if "main_gpu_hours" in r]
-    gateway = sum(r["main_tokens"] for m, r in models.items() if m not in gpu_hours)
-    return {"main_units": units, "runs": runs, "models": models,
-            "vllm_gpu_hours": round(sum(gpu), 1), "gateway_tokens": gateway,
-            "within_ceiling": sum(gpu) <= GPU_HOURS_CEILING and gateway <= GATEWAY_TOKENS_CEILING,
+    vllm = [models[m] for m in models if m in gpu_hours]
+    gateway = [models[m] for m in models if m not in gpu_hours]
+    known = all(r["full_budget_tokens"] is not None for r in models.values())
+    gpu_full = sum(r["full_budget_gpu_hours"] for r in vllm) if known else None
+    gw_full = sum(r["full_budget_tokens"] for r in gateway) if known else None
+    return {"main_units": units, "runs": runs, "k": k, "models": models,
+            "expected": {"vllm_gpu_hours": round(sum(r["expected_gpu_hours"] for r in vllm), 1),
+                         "gateway_tokens": sum(r["expected_tokens"] for r in gateway)},
+            "full_budget": {"vllm_gpu_hours": None if gpu_full is None else round(gpu_full, 1), "gateway_tokens": gw_full},
+            "within_ceiling": None if not known else (gpu_full <= GPU_HOURS_CEILING and gw_full <= GATEWAY_TOKENS_CEILING),
             "ceiling": {"gpu_hours": GPU_HOURS_CEILING, "gateway_tokens": GATEWAY_TOKENS_CEILING}}
 
 
@@ -283,6 +308,7 @@ def main(argv=None) -> int:
     ap.add_argument("--main-manifest", type=Path, help="summary: the evaluation draft manifest, for the G5c projection")
     ap.add_argument("--runs", type=int, default=3, help="summary: R of the main run, for the projection")
     ap.add_argument("--gpu-hours", nargs="*", default=[], help="summary: model=hours measured in the pilot (vLLM)")
+    ap.add_argument("--extra-runs", nargs="*", default=[], help="summary: run dirs of the same jobs (impossible probe)")
     args = ap.parse_args(argv)
     if args.cmd == "freeze":
         print(json.dumps(freeze(args.out), indent=1))
@@ -292,7 +318,7 @@ def main(argv=None) -> int:
         if args.main_manifest:
             gpu = {k: float(v) for k, v in (x.split("=", 1) for x in args.gpu_hours)}
             res["projection"] = projection(args.out, json.loads(args.main_manifest.read_text(encoding="utf-8")),
-                                           args.runs, gpu)
+                                           args.runs, gpu, tuple(args.extra_runs))
         print(json.dumps(res, indent=1))
         return 0
     if not (args.manifest and args.instances_dir):

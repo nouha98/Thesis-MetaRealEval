@@ -33,6 +33,9 @@ def test_x():
     assert c.items == []
     assert c.map == {}
     assert c.n > 3
+    assert c.tags == ['a', 'b']
+    assert c.cfg == {'k': 1, 'j': 'v'}
+    assert c.grid == ((1, 2), (3, 4))
 '''
 
 
@@ -40,9 +43,11 @@ def test_assertion_kinds_and_literal_changes():
     fn = ast.parse(CODE).body[1]
     consts = ri._constant_names(fn)
     kinds = [ri.assertion_kind(s, consts) for s in fn.body]
-    assert kinds == [None, None, None, None, "is", "is", "eq", "eq", "eq", "eq", "eq", None]   # type names, constants, > out
+    # type names, local constants, empty containers and other operators are not eligible
+    assert kinds == [None, None, None, None, "is", "is", "eq", "eq", "eq", None, None, None, "eq", "eq", "eq"]
     changed = [ast.unparse(ri.changed_literal(s.test.comparators[0])) for s in fn.body if ri.assertion_kind(s, consts)]
-    assert changed == ["False", "False", "5", "2.5", "'a_x'", "[0]", "{'_x': 0}"]
+    assert changed == ["False", "False", "5", "2.5", "'a_x'", "['a', 'b_x']", "{'k': 1, 'j': 'v_x'}",
+                       "((1, 2), (3, 5))"]                                      # the type and shape are kept (§21)
 
 
 def test_candidates_skip_killers_exception_oracles_and_xfail():

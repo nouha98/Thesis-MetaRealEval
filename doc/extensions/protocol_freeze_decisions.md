@@ -2102,3 +2102,32 @@ The choices below fill what §3–§7 leave open.
   - The §18 outputs are kept as `instances_v2_units` and `instances_dev_v2_units`.
   - The new numbers replace those of §16 and §18 for every later step.
   - The precision decision (§14) still holds, because far more than 48 main-tier tasks remain.
+- **Result of the third run** (freia, 2026-12-21: `instances`, `instances_dev`; render job 5656605).
+  - *Evaluation.*
+    - C1 fails 3. The reference failed in an earlier run on 5 tasks (csn_261, csn_57, post_120, post_176, post_213), and on none in this run.
+    - Main tier: 138 tasks and 175 instances (operator 123, LLM 52).
+    - The size rule removes post_322's main instance, leaving **174 usable instances on 137 tasks** (60 csn, 77 post-cutoff), with 137 arm-C prompts.
+    - Usable instances by G tier: G-strong 50, G-standard 13, no-G 111. The 63 instances with a G pool are on 47 tasks.
+    - Crash faults: 66.
+    - Classes: kill 2,280, pass 2,922, timeout 5, flaky 0.
+  - *Development.* 8 tasks, 10 instances (G-strong 4, G-standard 1, no-G 5).
+  - *Against the simulation.* Both match the simulation exactly.
+  - *Checks.*
+    - An independent implementation of the rule (constants found with `literal_eval`, no import of the build code) gives the same units on every task.
+    - No V/P pair, in either tier, has one test contained in the other, raw or with constants inlined.
+    - Every main instance has at least 2 killer units, with killers on both sides.
+    - The 184 rendered prompts have no leak hit, the faulty class fails V in all of them, and `p_code_in_v_tests` is empty everywhere.
+    - The kill classes are identical to the §18 run for every re-run (group, test).
+  - *Hand check of the six instances named in the correction.* In each, the P killer and the V test that contains it are now one unit.
+    - csn_186/e5f49f6e and csn_233/8e4bb531 stay main, with that unit on one side.
+    - csn_54/e16128d0 and post_194/cd449d27 become single-tier.
+    - csn_233/2850a68c, post_206/ddaccde3 and post_368/d806d442 are no longer selected.
+  - *Wrong exception type.* 334 (group, test) kills show the success string `expected_exception` but fail because the exception type differs. The §16 run had 333; the difference is post_149 test_case_0, which was flaky in §16 and has been a stable kill since.
+- **Chaining.** A contained test joins every test that contains it. So tests that contain the same shorter test form one unit, even when they do not contain each other. In post_206, a constructor test contained in all 9 other tests puts all 10 in one unit.
+  - *Alternatives measured on the stored classes.*
+    - Leaving contained tests out of V and P: 151 tasks, 190 instances.
+    - Merging a contained test with its containers only when it reveals the fault, and leaving it out otherwise: 146 tasks, 184 instances.
+  - *Why chaining is kept.* Both alternatives split tests that can fail in the same shared statements. In post_206 the constructor test itself reveals the fault, so all 10 tests fail in the shared block. The failing line inside each test is not recorded, so no rule can reliably tell these cases apart. Chaining is the most conservative of the three: every pair of tests that another rule keeps on one side, it keeps on one side too. It costs at most 8 tasks (9 instances) through possible over-merging.
+- **Remaining limit.** A P killer can still fail at statements it shares with a V test when no shorter test isolates the shared part, and the stored outcomes do not show this. The safeguards are the P-informative flag (another fault or a stored solution passes V and fails P), the analysis of P-informative instances, and the G and D pools. V-pass ∧ P-fail is therefore a lower bound on overfitting.
+- **Precision** (§14). The run has 137 usable tasks against 140 simulated, and 174 instances against 176. By the 1/√T rule of §14, the worst cell's half-width becomes about 0.024, below 0.04. The decision m = 1, R = 3 stands without a new simulation.
+- These numbers replace those of §16 and §18 for every later step. The manifest stays a draft until §10.18.

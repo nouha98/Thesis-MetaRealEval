@@ -289,3 +289,33 @@ def test_isolated_runs_execute_for_real_with_the_exact_scoring(tmp_path, monkeyp
     tc2 = by[("type_only", "test_case_2")]
     assert tc2["outcome"] == "expected_exception" and not tc2["passed"]           # invisible in Phase 2
     assert bri.classify_runs([tc2] * 5) == "kill"
+
+
+def test_merge_prefix_units_puts_a_test_and_its_extension_in_one_unit():
+    code = '''import mod as module_0
+
+def test_short():
+    e = module_0.E()
+    assert e.n == 0
+
+def test_long():
+    e = module_0.E()
+    assert e.n == 0
+    assert e.f() == 1
+
+def test_other():
+    e = module_0.E()
+    assert e.f() == 2
+'''
+    names = ["test_short", "test_long", "test_other"]
+    unit_of, skel_of, _ = bri.test_units(code, names)
+    assert len(set(unit_of.values())) == 3
+    new_of, skels = bri.merge_prefix_units(code, unit_of, skel_of)
+    assert new_of["test_short"] == new_of["test_long"] != new_of["test_other"]
+    assert new_of["test_short"] == min(unit_of["test_short"], unit_of["test_long"])          # deterministic id
+    assert sorted(skels[new_of["test_long"]]) == sorted({skel_of[unit_of["test_short"]], skel_of[unit_of["test_long"]]})
+    # two killers that are a test and its extension are ONE killer unit: single tier, not main
+    valid = {n: BEH for n in names}
+    inst = bri.build_instance(7, "T", "g", {"source": "operator"}, valid, new_of, skels,
+                              {"test_short": "kill", "test_long": "kill", "test_other": "pass"})
+    assert inst["tier"] == "single" and set(inst["v_killer_tests"]) == {"test_short", "test_long"}

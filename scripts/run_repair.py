@@ -57,6 +57,17 @@ def strip_stdout(v: list[dict]) -> list[dict]:
 # render
 # ---------------------------------------------------------------------------
 
+def scan(text: str, v_file: str, p_names: list[str], p_bodies: list[str], g_texts: list[str],
+         ref_lines: list[str]) -> tuple[list[str], list[str]]:
+    """(leak hits, P code inside V tests). P statements that are part of a V test are the benchmark's own overlap
+    (10.17 §18: a diagnostic, not a harness leak); P code anywhere else, a P name, a G scenario or a reference-side
+    line is a leak."""
+    hits = loop.leak_scan(text, p_names, [], g_texts, ref_lines)
+    hits += loop.leak_scan(text.replace(v_file.rstrip(), ""), [], p_bodies, [])
+    in_v = [h.removeprefix("P body ") for h in loop.leak_scan(v_file, [], p_bodies, [])]
+    return hits, in_v
+
+
 def render(args, cfg) -> dict:
     from run_coupling import mutant_programs
     from meta_real_eval.benchmarks import get_benchmark
@@ -88,18 +99,18 @@ def render(args, cfg) -> dict:
             v0 = public_v(bench, task, buggy, v_file, inst["v_tests"], cfg.execution.timeout_s)
             msgs = loop.first_prompt(buggy, v_file, loop.format_feedback(v0))
             p_bodies = list(test_sources(task.test_code, set(inst["p_tests"])).values())
-            hits = loop.leak_scan(msgs[-1]["content"], inst["p_tests"], p_bodies, g_texts,
-                                  loop.reference_side_lines(task.reference_code, buggy))
+            hits, in_v = scan(msgs[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts,
+                              loop.reference_side_lines(task.reference_code, buggy))
             rec = {"instance_id": inst["instance_id"], "messages": msgs, "prompt_sha256": loop.prompt_sha(msgs),
                    "v_tests": inst["v_tests"], "v_file": v_file, "buggy_v": strip_stdout(v0),
-                   "buggy_fails_v": not all(r["passed"] for r in v0), "leak_hits": hits,
+                   "buggy_fails_v": not all(r["passed"] for r in v0), "leak_hits": hits, "p_code_in_v_tests": in_v,
                    "prompt_tokens_rendered": round(len(msgs[-1]["content"] + msgs[0]["content"]) / 3),
                    "prompt_tokens_est": inst["prompt_tokens_est"]}
             if inst.get("arm_c"):
                 c = loop.c_prompt(task.prompt, v_file)
                 rec.update(c_messages=c, c_prompt_sha256=loop.prompt_sha(c),
                            # the skeleton and V tests cannot hold the reference; P and G are checked
-                           c_leak_hits=loop.leak_scan(c[-1]["content"], inst["p_tests"], p_bodies, g_texts))
+                           c_leak_hits=scan(c[-1]["content"], v_file, inst["p_tests"], p_bodies, g_texts, [])[0])
             for h in hits + rec.get("c_leak_hits", []):
                 problems.append(f"{inst['instance_id']}: leak {h}")
             if not rec["buggy_fails_v"]:

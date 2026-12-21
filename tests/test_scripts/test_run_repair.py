@@ -132,3 +132,14 @@ def test_freeze_verify_and_summary(tmp_path):
     c = s["cost"]["m"]
     assert c["calls"] == 2 and c["format_errors"] == 1 and c["errors"] == 1 and c["overflow_AB"] == 1
     assert c["tokens_per_call"] == 8 and "restoration" not in json.dumps(s["cost"])   # validity and cost only
+
+
+def test_scan_separates_v_overlap_from_leaks():
+    v_file = "import mod\n\ndef test_v():\n    e = mod.E()\n    assert e.n == 0\n    assert e.f() == 1\n"
+    text = f"intro\n```python\n{v_file.rstrip()}\n```\nResult:\nok"
+    hits, in_v = rp.scan(text, v_file, ["test_p"], ["e = mod.E()\nassert e.n == 0"], [], [])
+    assert hits == [] and len(in_v) == 1                    # P code that is part of a V test: diagnostic only
+    hits, _ = rp.scan(text + "\ne = mod.E()\nassert e.n == 0", v_file, ["test_p"], ["e = mod.E()\nassert e.n == 0"], [], [])
+    assert len(hits) == 1 and hits[0].startswith("P body")  # P code elsewhere: a leak
+    hits, _ = rp.scan(text + " test_p", v_file, ["test_p"], [], [], [])
+    assert hits == ["P name test_p"]

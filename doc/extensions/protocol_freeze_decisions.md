@@ -2046,3 +2046,21 @@ The choices below fill what §3–§7 leave open.
   - `summary` prints only validity (G5b) and cost per call (G5c), never an arm's result.
 - **G5a evidence** (fake model): success at call 1 with a shared call, repair through feedback with bounded history, invalid output, budget stop, no submission, context overflow at call 1 and later, keyed arm order, label independence of the prompts, seeds (distinct, re-drawn on an RQ2 seed), resume (finished units are not re-run), the leak scan, the feedback limits and exception types, adapter conformance with real runs, and the tamper rule.
 - **Still to write before §10.18:** `analyze_rq5.py` (the endpoints of §8), tested on fake data.
+
+#### 18. Test units include prefix tests (amendment 2026-12-21, before any model call)
+
+- **Found by the first `render`.** The render of the development tasks (freia job 5654204) stopped as designed: P test code appeared in the first prompts of 5 of 14 development instances.
+  - *Not a harness leak.* These P tests are contained in V tests of the benchmark. Pynguin builds tests incrementally, so a short test is often the exact opening of a longer one, with the same statements and variable names.
+  - *Measured on the 207 usable main-tier evaluation instances* (rule of §16): 36 had at least one P test contained in a V test, 31 of them as the exact opening. In 7, every P killer was the exact opening of a V test, so passing V implied passing every fault-revealing P test, and P could not detect overfitting on the fault.
+- **Decision of the author** (2026-12-21; the recommended option).
+  - A test whose body is the exact opening of another test's body joins that test's unit (§2). Bodies are compared statement by statement: `ast.unparse` per statement, without the function name, over all pairs.
+  - A unit still goes wholly to V or to P, so no P test is implied by a V test in this way.
+  - A merged unit takes the smallest member unit id. Its skeletons, for the near-duplicate diagnostic, are the union of its members' skeletons.
+- **Options not taken:** excluding only the 7 instances, or a diagnostic only. Both leave P tests whose verdict V decides.
+- **Consequences** (simulated on the stored Phase 3 classes; no new run):
+  - 59 main-tier groups become single-tier, because their two killers were one test and its extension;
+  - main-tier tasks 165 → 146, and main instances 184 before the size rule;
+  - no instance is left in which every P killer opens a V test.
+  - *Remaining overlap.* P code contained elsewhere in a V test, not as its opening, remains in 10 instances. It does not decide the P verdict, because earlier statements of the V test change the state. It is recorded per instance (`p_code_in_v_tests`) as a diagnostic.
+- **Leak scan** (§17). P statements that are part of a V test are the benchmark's own overlap: they are recorded, not treated as a leak. A P name anywhere, and P code outside the V tests, remain leaks that stop `render`.
+- **Rerun.** Phase 3 is rerun with this rule, with the code otherwise unchanged and the same seeds. The §16 outputs are kept as `instances_v1_units` and `instances_dev_v1_units` for the record. The new numbers replace §16's for every later step. The precision decision (§14) holds while about 48 or more main-tier tasks remain.

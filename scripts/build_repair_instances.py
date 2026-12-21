@@ -10,7 +10,8 @@ Per task whose reference passed P in the coupling run (C1):
   2. exact killers (10.17 §14 correction 2): every gate-valid test alone, 5 times, exact scoring, on every
      runnable non-mixed group whose coupling run did not pass P. A test kills stably iff all 5 runs fail. A
      timed-out run is re-run once alone and the re-run counts; a timeout is never a kill;
-  3. test units, tiers (main: >= 2 stable killer units; single: exactly 1), keyed V/P split, keyed selection of
+  3. test units (identical bodies, or one body the exact opening of the other: 10.17 §18), tiers (main: >= 2
+     stable killer units; single: exactly 1), keyed V/P split, keyed selection of
      <= 1 group per source, task and tier, and one arm-C instance per task among the selected main instances;
   4. covariates: P strength, P-informative, near-duplicate diagnostic, fault visibility, size estimate;
   5. G_hidden on tasks with a reviewed, supported contract: a fresh generated pool (seed offset +2, n = 120,
@@ -113,6 +114,34 @@ def strings_succeed(outcomes: dict, valid: dict, names) -> Optional[bool]:
     return all(outcomes[n] == SUCCESS[valid[n]] for n in names)
 
 
+def merge_prefix_units(test_code: str, unit_of: dict, skel_of: dict) -> tuple[dict, dict]:
+    """10.17 §18: tests whose body is the exact opening of another test's body (statement by statement) join
+    that test's unit, so the two always land on the same side; otherwise passing the longer test would imply
+    passing the shorter one on the other side. Returns ({test: unit}, {unit: sorted member skeletons}); a merged
+    unit takes the smallest member unit id, so ids stay deterministic."""
+    stmts = {n.name: [ast.unparse(s) for s in n.body] for n in ast.parse(test_code).body
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in unit_of}
+    parent = {u: u for u in set(unit_of.values())}
+
+    def find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+    for x in unit_of:
+        for y in unit_of:
+            bx, by = stmts.get(x), stmts.get(y)
+            if bx and by and len(bx) < len(by) and by[:len(bx)] == bx:
+                a, b = find(unit_of[x]), find(unit_of[y])
+                if a != b:
+                    parent[max(a, b)] = min(a, b)
+    new_of = {t: find(u) for t, u in unit_of.items()}
+    skels: dict = {}
+    for t, u in unit_of.items():
+        skels.setdefault(new_of[t], set()).add(skel_of[u])
+    return new_of, {u: sorted(v) for u, v in skels.items()}
+
+
 def build_instance(seed: int, task: str, gid: str, g: dict, valid: dict, unit_of: dict, skel_of: dict,
                    classes: dict) -> dict:
     """Tier and V/P split of one group from the per-test classes ('kill' = stable killer)."""
@@ -127,8 +156,9 @@ def build_instance(seed: int, task: str, gid: str, g: dict, valid: dict, unit_of
     v_units, p_units = split_units(seed, task, gid, k_units, o_units)
     v = sorted(t for t in valid if unit_of[t] in v_units)
     p = sorted(t for t in valid if unit_of[t] in p_units)
-    v_sk = {skel_of[u] for u in k_units if u in v_units}
-    p_sk = {skel_of[u] for u in k_units if u in p_units}
+    sk = lambda u: set(skel_of[u]) if isinstance(skel_of[u], (list, set, tuple)) else {skel_of[u]}  # noqa: E731
+    v_sk = set().union(*(sk(u) for u in k_units if u in v_units))
+    p_sk = set().union(*(sk(u) for u in k_units if u in p_units))
     rec.update(v_tests=v, p_tests=p, v_killer_tests=[t for t in killers if t in v], p_killer_tests=[t for t in killers if t in p],
                structurally_distinct=(bool(p_sk - v_sk) if tier == "main" else None),
                visibility_v=sum(t in killers for t in v) / len(v), crash_fault=set(killers) == set(valid))
@@ -307,6 +337,7 @@ def run_task(label, task, cfg, groups, split, baseline, det, witness_rec, wsetti
     if ref_bad:
         return {**out, "excluded": "the reference fails a gate-valid test run alone"}
     unit_of, skel_of, _ = test_units(task.test_code, names)
+    unit_of, skel_of = merge_prefix_units(task.test_code, unit_of, skel_of)          # 10.17 §18
     classes = {g: {t: classify_runs(runs[g][t]) for t in names} for g in cand}
     # groups that passed P keep "no killer" (they passed every valid test under the exact scoring)
     all_classes = {g: classes.get(g, {t: "pass" for t in names}) for g in verdict_groups}

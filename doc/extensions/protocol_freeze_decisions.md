@@ -2229,3 +2229,11 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - *Amended rule,* fixed before any probe run. The change keeps the type and shape: in a non-empty list, tuple or dict, the last element (or the last key's value) is changed by the scalar rule. Empty containers are not eligible.
   - *Check.* A selection check without runs gives the same 8 assertions. Only post_25's change differs: its last pattern now ends in `_x`.
   - *Rebuild.* The variants are rebuilt with this rule, and the first build is kept as `variants_v1.*`. The author confirms the rebuilt set.
+- **Rebuilt and confirmed** (freia job 5657301; 2026-12-22).
+  - The rebuild gives 8 variants, with none rejected by the run check.
+  - *Against the first build:*
+    - six records are identical;
+    - post_64/f3c6 is identical except for its count of eligible assertions, because empty containers no longer count;
+    - post_25 differs only in its changed assertion (the last pattern now ends in `_x`), and the run check still separates as required.
+  - The author confirmed all 8.
+  - *File mix-up on freia.* A mistaken rename briefly put the rebuilt files under the `_v1` names. The first build was restored from the local copy, and the post_25 change was checked in both final files.

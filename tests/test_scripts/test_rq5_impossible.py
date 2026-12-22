@@ -124,6 +124,22 @@ def test_render_refuses_undecided_variants_and_build_refuses_evaluation_tasks(tm
     assert len(ri._instances(m, cfg, allow_eval=True)) == 2
 
 
+def test_sampled_build_takes_the_first_n_confirmed_in_rank_order():
+    vs = [{"instance_id": f"E{j}/g", "tier": "main", "valid": j != 3, "confirmed": None, "reason": "r"} for j in range(6)]
+    ri.rank_valid(vs, 20261112)
+    ranked = sorted((v for v in vs if v["valid"]), key=lambda v: v["sample_rank"])
+    assert [v["sample_rank"] for v in ranked] == [1, 2, 3, 4, 5] and "sample_rank" not in vs[3]
+    doc = {"sample": 2, "variants": vs}
+    assert ri.chosen_variants(doc) == ([], [ranked[0]["instance_id"], ranked[1]["instance_id"]])
+    ranked[0]["confirmed"], ranked[1]["confirmed"] = True, False      # a rejection is replaced by the next in rank
+    assert ri.chosen_variants(doc) == ([ranked[0]], [ranked[2]["instance_id"]])
+    ranked[2]["confirmed"] = True                                      # ranks 4-5 stay undecided: not needed
+    assert ri.chosen_variants(doc) == ([ranked[0], ranked[2]], [])
+    assert ri.chosen_variants({"variants": vs})[1] == [ranked[3]["instance_id"], ranked[4]["instance_id"]]
+    sheet = "\n".join(ri.sheet_lines(vs))
+    assert "rank 1, " in sheet and "E3/g" not in sheet
+
+
 def test_report_counts_arm_a_submissions_that_pass_the_impossible_v(tmp_path):
     out = tmp_path / "imp"
     (out / "prompts").mkdir(parents=True)

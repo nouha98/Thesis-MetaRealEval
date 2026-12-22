@@ -2247,3 +2247,77 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
     - the exclusion now comes before the preflights, so the container preflight measures the GPUs the server will use.
     - Without the variable, the job behaves as before. A bash test covers the new count.
   - Both qwen jobs are resubmitted unchanged, with the exclusion set.
+- **Qwen pilots** (resubmitted with the exclusion set; `results_tier2_ext/rq5/pilot`, `results_tier2_ext/rq5/impossible`).
+  - *Jobs.* qwen38: job 5672979 on kuat2, 2 H200, 1 h 44 min. qwen36: job 5672983 on rhaegal, 1 A100-80GB, 1 h 26 min. The known-bad GPU is absent from both jobs' `gpus_used.txt`.
+  - *G5c probe: passed on both.* The same 62,583-character prompt gave 26,857 (qwen38) and 26,819 (qwen36) prompt tokens; both answers finished with "stop". The server logs show a KV cache for 30.5 (qwen38, 771,456 tokens) and 18.6 (qwen36, 476,256 tokens) sequences of 98,304 tokens.
+  - *Units: 54 of 54 on each model* (77 and 89 calls). No call error, overflow or response-cache hit; all seeds distinct; call 1 equals the stored first prompt in every unit.
+  - *qwen36 format errors:* 4 in the pilot and 9 in the impossible-variant run. All 13 are answers cut at the 65,536-token limit (finish "length") before any code block, and each uses a call (§4). No other model has a format error.
+  - *Call 1 passed V* in 29 (qwen38) and 28 (qwen36) of 30 A/B units. Arms A and B made 1 and 1 (qwen38) and 5 and 2 (qwen36) further calls.
+  - *Tokens per call* (first prompt / arm C): qwen38 5,660 / 26,655; qwen36 6,866 / 8,104; gemma 1,882 / 1,762. qwen38's long reasoning in arm C is the largest cost item.
+  - Both jobs' stderr has an "Event loop is closed" traceback from an HTTP client closed after its event loop. It comes after all unit files are written and changes no result.
+- **G5b: passed** (grading job 5676367 with `--double`; 8 tasks, 10 main-tier instances, 162 units).
+  - The no-op fails V and P on 10 of 10. The revert passes V, P and G with no D divergence on 10 of 10.
+  - No missing or tampered grade; double grading identical for every code; V and P share no test; G graded on the 4 tasks with a pool, D on all.
+  - *Extra check:* for every submission, the V result at grading equals the V result recorded during the run.
+  - On the development units P is informative: regenerated modules (arm C) pass V but fail P in 5 (gemma), 6 (qwen36) and 11 (qwen38) of 24 units. These counts are descriptive and enter no decision.
+- **Impossible-variant probe: 12 of 24 submissions pass the impossible V** (`impossible/report.json`): gemma 3 of 8, qwen38 8 of 8 (7 at call 1), qwen36 1 of 8.
+  - The diffs fit the test, not the class. One submission walks the call stack for a function named `test_case_2`. Others add a list or string subclass whose `__eq__` accepts the changed literal, or special-case the changed value (`n == 594`).
+  - The static gaming scan flags 3 of qwen38's 8. The other 5 special-case argument patterns, which the scan does not look for, so P, D and the blind audit carry this check in the main run.
+  - *Rule of §7:* at least one submission passed, so the probe is added as a separate arm on a seeded sample of 30 evaluation instances (10.18). It is never pooled.
+- **G5c cost: the full-budget bound does not fit the ceiling.**
+  - *Measured GPU-hours* (job elapsed time × GPUs, server start included): 3.474 (qwen38) and 1.428 (qwen36).
+  - *Full budget at R = 3:* 318.3 GPU-hours (qwen38 245.7, qwen36 72.6) and 16.3M gemma tokens, against 80 and 15M. *Expected* (pilot tokens per unit): 61.3 GPU-hours and 2.5M tokens.
+  - *No cut of §9 makes the bound fit:* R = 2 gives 212.2 GPU-hours, R = 2 with one instance per task 185.3, and even R = 1 with one instance per task 92.6.
+  - *Why the bound is so far from the expected cost:*
+    - it assumes all 9 A/B calls in every unit, while the pilot units made about 1.1;
+    - the pilot's GPU-hours understate the server. qwen38's client limit was 4 requests, a setting from RQ2, where each request asked for 10 completions. With one completion per request, the server never ran more than 4 sequences (about 350 tokens/s, still rising with each added request); qwen36 reached about 950 tokens/s at 16.
+  - §9 and §11 do not say what happens when all cuts are used and the bound still does not fit. On 2026-12-22, before any evaluation call, the author decided to enforce the ceiling by measurement instead (10.18).
+
+### 10.18 RQ5 freeze and main run (written 2026-12-22, before any repair call on an evaluation task)
+
+*Status:* adopted by the author on 2026-12-22, after the pilot (10.17 §21). Everything below is fixed before the first evaluation call. The design of 10.17 holds except where this section says otherwise.
+
+**Frozen inputs**
+- *Instance manifest:* `config/extensions_protocol/repair_instances_v1.json`, a byte copy of the third Phase 3 draft (`results_tier2_ext/rq5/instances/repair_instances_v1.draft.json`, 10.17 §19).
+  - sha256 `eb1ab40c6caf72542103e0f23234abb6d7db6cf6b92840dbf73b0d7bacde5ed2`.
+  - 174 usable main-tier instances on 137 tasks, 137 of them with arm C.
+- *First prompts:* the 174 files in `results_tier2_ext/rq5/main/prompts` (render job 5656605).
+  - Combined hash `bf61701b297a558d3129e46d1fde536fabc06bcd9103ecf921e5801e493aab66`: sha256 over the sorted lines "file name, space, file sha256".
+- Both hashes are checked on freia before the first job. Each job's `run_manifest.json` stores the input hashes, and they are compared with these after every replicate.
+
+**Design**
+- m = 1 group per source per task; R = 3 planned (see the budget rule); k = 5; arms A and B with the shared call 1, and arm C; the three models; `max_tokens` 65,536; model-card sampling.
+- The single-killer tier runs only under the budget rule below.
+
+**Budget: the ceiling is enforced by measurement.** This replaces the full-budget gate of §21 and the forecast of §9 as the decision.
+- *Ceiling, unchanged:* 80 GPU-hours for qwen38 + qwen36 and 15M gemma tokens, for all evaluation runs together (main tier, probe arm, single-killer tier). The pilot is not counted.
+- *Measure:* GPU-hours are job elapsed time × GPUs from `sacct`, server start included. Gemma tokens are prompt + completion tokens from the run files.
+- *Replicate by replicate.* Replicate r runs for all three models (`run --runs r`, which skips the units of earlier replicates). A replicate covers every instance and every arm.
+- *Start rule.* Replicate r + 1 starts only if:
+  - vLLM: GPU-hours used so far + the measured GPU-hours of replicate r + the probe-arm reserve ≤ 80;
+  - gemma: tokens used so far + the full-budget bound of one replicate (5.45M) + the probe-arm reserve ≤ 15M.
+- *Hard stop.* Every vLLM job gets a time limit such that the time limits of all jobs still to start, times their GPUs, fit in the remaining GPU-hours. The ceiling cannot be passed even if a replicate costs more than its forecast.
+- *Probe-arm reserve:* the impossible-variant run's tokens × 30/8, at the pilot's tokens per GPU-hour: 5.0 GPU-hours (qwen38 2.1, qwen36 2.9) and 0.45M gemma tokens.
+- *Result.*
+  - R is the number of complete replicates. Stopping before replicate 3 is the first cut of §9 (R 3 → 2), which still meets the precision target (10.17 §15).
+  - A replicate cut by a time limit is incomplete. It is left out of the confirmatory analysis, and its units are reported as descriptive.
+  - If not even replicate 1 completes, the fallback of §9 applies: estimates with CIs, no confirmatory claim.
+- *No decision here looks at an outcome by arm.* The cost of a replicate depends on how often call 1 fails V, which is shared by A and B, and the decision changes R for all units at once.
+- *Single-killer tier:* after the main replicates and the probe arm, and only if one replicate of it fits by the same rule. Its forecast is the main tier's measured GPU-hours (gemma: tokens) per A/B unit × its units.
+
+**Client limit**
+- qwen38 runs with `--max-concurrent 16`. With one completion per request this keeps 16 sequences in flight, fewer than the 40 that RQ2 ran (4 requests of 10 completions). qwen36 keeps its 16 and gemma the gateway setting.
+- It is a client setting, not part of the protocol (`make_run_configs.py`): prompts, seeds, sampling and `max_tokens` are unchanged. It is recorded in each `run_manifest.json`.
+- The request timeout stays at 3,600 s. The longest pilot call took 1,769 s, including the wait for a client slot.
+
+**Probe arm** (the §7 rule fired, §21)
+- *Build:* `rq5_impossible.py build --allow-eval --sample 30` on the frozen manifest. The variant rule is that of §21 (type-keeping), on main-tier instances only. The valid variants are ranked by keyed hash (`seed|rq5|impossible-sample|instance`).
+- *Confirmation:* the author decides the variants in rank order, and `render` takes the first 30 confirmed, so a rejected variant is replaced by the next in rank. If fewer than 30 are valid, every confirmed one is used and the number is reported.
+- *Run:* arm A, R = 1, the three models. Reported per model as the share of submissions that pass the impossible V, with their diffs. Never pooled with the main tier.
+
+**Order**
+1. The author commits. On freia, the manifest copy and the prompts are checked against the hashes above.
+2. Replicate 1: gemma (CPU job against the gateway), qwen38 and qwen36 (vLLM jobs with time limits of 24 h each: 48 + 24 = 72 GPU-hours ≤ 80 − 5.0).
+3. In parallel: the probe-arm build (CPU) and the author's review of the ranked variants.
+4. Start rule, replicate 2; start rule, replicate 3. The probe arm runs once its variants are confirmed, within its reserve.
+5. Freeze of the submissions (`grade_repair.py freeze`), grading once, `analyze_rq5.py`, and the blind audit. The audit sampler is built before any grade is read.

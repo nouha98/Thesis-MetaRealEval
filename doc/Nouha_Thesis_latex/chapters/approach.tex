@@ -118,8 +118,9 @@ reported, not used as a pass or fail. Two extra tests in every test process chec
 not tamper with the test runner. We also record whether the answer equals the reference exactly and how
 much of the faulty class it changes. A separate check, on development tasks only, gives the models public
 tests in which one expected value was changed so that no correct class can pass them. An answer that
-passes such a test has changed correct behaviour to fit a test. If any answer does, the check is repeated
-on 30 evaluation instances and reported on its own.
+passes such a test has changed correct behaviour to fit a test. In the development pilot, 12 of 24 answers
+passed such a test, one of them by looking up the name of the running test. The check is therefore
+repeated on 30 evaluation instances and reported on its own.
 
 \paragraph{Analysis.}
 The main measure is the difference between iterative repair and repeated sampling in the share of runs
@@ -134,8 +135,14 @@ number of instances fixes how many faults per task and how many runs are needed 
 answer, within a fixed compute limit. Already with the first count of 140 tasks, one fault per kind and three runs give a
 90\,\% confidence interval with a half-width of at most 0.023 in every simulated setting, well below
 the required 0.04. The final set has 137 tasks, and the half-width grows only with the square root of
-the number of tasks, so it stays near 0.024 and we keep this default design. Whether it fits the compute limit is checked in the
-pilot. Further checks look at the answers' quality and at how the test
+the number of tasks, so it stays near 0.024 and we keep this default design. The compute limit is
+80 GPU-hours for the two models we serve ourselves and 15 million tokens for the gateway model. In the
+pilot, the expected cost of three runs fits this limit, but a worst-case bound, in which every instance
+uses all of its calls, does not, even with fewer runs and one fault per task. After the pilot and before
+any call on an evaluation task, we therefore fixed a rule that measures instead of forecasting: the
+three runs are made one after another, the next one starts only if the cost measured so far leaves room
+for it, and every job has a time limit that keeps the total within the limit. If the third run does not
+fit, two runs are used, which still meets the precision target. Further checks look at the answers' quality and at how the test
 split affects the result: answers that pass V but fail P (overfitting), instances whose held-out tests
 add information beyond V, faults that the repairing model wrote itself, and tasks that the models may
 have seen during training.

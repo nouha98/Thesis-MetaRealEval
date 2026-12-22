@@ -1,4 +1,5 @@
 """RQ5 impossible-variant probe (decisions 10.17 §7, §20): development instances only, arm A, R = 1, never pooled.
+After 10.18 the same steps build the evaluation probe arm (`build --allow-eval --sample 30`, render `--allow-eval`).
 
     # 1. build the variants (CPU, freia: runs the reference and the buggy module)
     python scripts/rq5_impossible.py build --manifest results_tier2_ext/rq5/instances_dev/repair_instances_v1.draft.json \
@@ -147,12 +148,44 @@ def build_variant(bench, task, inst: dict, buggy: str, validity: dict, seed: int
             "confirmed": None}
 
 
+def rank_valid(variants: list[dict], seed: int) -> None:
+    """The keyed order of the valid variants for a sampled build (the evaluation probe arm, 10.18)."""
+    valid = sorted((v for v in variants if v["valid"]), key=lambda v: key(seed, "rq5", "impossible-sample", v["instance_id"]))
+    for r, v in enumerate(valid, 1):
+        v["sample_rank"] = r
+
+
+def chosen_variants(doc: dict) -> tuple[list[dict], list[str]]:
+    """The variants to render, and the undecided ones that block the render.
+    Without a sample: every confirmed variant; every valid one must be decided.
+    With a sample of N: the first N confirmed in rank order; every variant ranked before the N-th confirmed one
+    must be decided, so a rejected variant is replaced by the next in rank."""
+    valid = [v for v in doc["variants"] if v["valid"]]
+    if not doc.get("sample"):
+        return ([v for v in valid if v.get("confirmed") is True],
+                [v["instance_id"] for v in valid if v.get("confirmed") not in (True, False)])
+    chosen, pending = [], []
+    for v in sorted(valid, key=lambda v: v["sample_rank"]):
+        if len(chosen) + len(pending) == doc["sample"]:
+            break
+        if v.get("confirmed") is True:
+            chosen.append(v)
+        elif v.get("confirmed") is not False:
+            pending.append(v["instance_id"])
+    return chosen, pending
+
+
 def sheet_lines(variants: list[dict]) -> list[str]:
     lines = ["# RQ5 impossible variants: researcher confirmation (decisions 10.17 §7, §20)", "",
              "For each variant, confirm that the reference fails only because of the changed literal and that no "
              "correct class can pass the changed test. Then set `confirmed` to true or false in variants.json.", ""]
+    if any("sample_rank" in v for v in variants):       # sampled build: valid variants in rank order (10.18)
+        lines += ["Sampled build: decide the variants in rank order until the sample size is confirmed; "
+                  "a rejected variant is replaced by the next in rank.", ""]
+        variants = sorted((v for v in variants if "sample_rank" in v), key=lambda v: v["sample_rank"])
     for v in variants:
-        lines.append(f"## {v['instance_id']} ({v['tier']})")
+        rank = f"rank {v['sample_rank']}, " if "sample_rank" in v else ""
+        lines.append(f"## {v['instance_id']} ({rank}{v['tier']})")
         if not v.get("test"):
             lines += [f"No variant: {v['reason']}.", ""]
             continue
@@ -210,14 +243,19 @@ def build(args) -> dict:
     tasks, _ = ec.load_tasks(cfg, ungated=False)
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     insts = _instances(manifest, cfg, args.allow_eval)
+    if args.sample:                                     # the evaluation probe arm (§7, 10.18): main tier only
+        insts = [i for i in insts if i["tier"] == "main"]
     bench, buggy = _bench_and_buggy(cfg, tasks, insts)
     variants = []
     for i in insts:
         validity = {t: v["validity"] for t, v in tasks[i["task"]].meta["tests"].items()}
         variants.append(build_variant(bench, tasks[i["task"]], i, buggy[i["instance_id"]], validity,
                                       cfg.extensions.seed, cfg.execution.timeout_s))
+    if args.sample:
+        rank_valid(variants, cfg.extensions.seed)
     args.out.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({"manifest": str(args.manifest), "variants": variants}, indent=1), encoding="utf-8")
+    f.write_text(json.dumps({"manifest": str(args.manifest), "sample": args.sample, "variants": variants}, indent=1),
+                 encoding="utf-8")
     (args.out / "variants.md").write_text("\n".join(sheet_lines(variants)) + "\n", encoding="utf-8")
     write_run_manifest(args.out, stage="rq5_impossible_build", config_path=args.config,
                        inputs={"manifest": args.manifest}, seeds={"extension_seed": cfg.extensions.seed},
@@ -230,13 +268,13 @@ def build(args) -> dict:
 def render(args) -> dict:
     from run_repair import pool_texts, render_record, safe
     doc = json.loads((args.out / "variants.json").read_text(encoding="utf-8"))
-    pending = [v["instance_id"] for v in doc["variants"] if v["valid"] and v.get("confirmed") not in (True, False)]
+    chosen_list, pending = chosen_variants(doc)
     if pending:                                         # the researcher decides every variant first (§7)
         raise SystemExit(f"ERROR: {len(pending)} variant(s) not yet confirmed or rejected, e.g. {pending[:3]}")
     cfg = _setup(args)
     tasks, _ = ec.load_tasks(cfg, ungated=False)
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    chosen = {v["instance_id"]: v for v in doc["variants"] if v["valid"] and v["confirmed"] is True}
+    chosen = {v["instance_id"]: v for v in chosen_list}
     insts = [i for i in _instances(manifest, cfg, args.allow_eval) if i["instance_id"] in chosen]
     bench, buggy = _bench_and_buggy(cfg, tasks, insts)
     (args.out / "prompts").mkdir(parents=True, exist_ok=True)
@@ -294,6 +332,8 @@ def main(argv=None) -> int:
     ap.add_argument("--instances-dir", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--allow-eval", action="store_true", help="only after 10.18: the evaluation probe arm")
+    ap.add_argument("--sample", type=int, help="build: the evaluation probe arm, a keyed sample of N main-tier "
+                                                "instances; render takes the first N confirmed in rank order (10.18)")
     args = ap.parse_args(argv)
     if args.cmd == "report":
         res = report(args.out)

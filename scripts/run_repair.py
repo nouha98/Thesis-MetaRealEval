@@ -354,6 +354,7 @@ def write_manifest(args, llm_cfg) -> None:
                        settings={"model": args.model, "model_config": m.model_dump(mode="json") if m else None,
                                  "endpoint": os.environ.get("INNKUBE_BASE_URL"), "max_tokens": args.max_tokens,
                                  "runs": args.runs, "k": args.k, "tier": args.tier, "tasks": args.tasks, "arms": args.arms,
+                                 "max_concurrent_requests": llm_cfg.llm.max_concurrent_requests,
                                  "system_sha256": hashlib.sha256(loop.SYSTEM.encode()).hexdigest()})
 
 
@@ -373,6 +374,8 @@ def main(argv=None) -> int:
     ap.add_argument("--max-tokens", type=int, default=65536)
     ap.add_argument("--v-workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--arms", choices=["AB", "A"], default="AB", help="A: arm A only (impossible-variant probe)")
+    ap.add_argument("--max-concurrent", type=int, help="client limit on requests in flight (not part of the "
+                                                        "protocol; 10.18: 16 for qwen38, whose RQ2 setting is 4)")
     ap.add_argument("--probe", action="store_true", help="run: the G5c serving probe first")
     ap.add_argument("--probe-eval-prompts", type=Path, default=Path("results_tier2_ext/rq5/main/prompts"),
                     help="probe: rendered evaluation prompts (lengths only) for the target size")
@@ -396,6 +399,8 @@ def main(argv=None) -> int:
         llm_cfg = Config.from_yaml(args.llm_config)
         if args.model not in llm_cfg.model_ids():
             raise SystemExit(f"ERROR: {args.llm_config} does not list {args.model}")
+        if args.max_concurrent:
+            llm_cfg.llm.max_concurrent_requests = args.max_concurrent
         if args.cmd == "probe" or args.probe:
             res = asyncio.run(probe(args, cfg, llm_cfg))
             print(json.dumps({"probe": res}, indent=1), flush=True)     # G5c evidence; the pilot units still run

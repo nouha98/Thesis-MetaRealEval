@@ -372,6 +372,15 @@ def test_pick_gpus_skips_excluded_uuids_and_fails_when_too_few_are_left():
 
 
 @requires_bash
+def test_count_gpus_except_ignores_excluded_uuids():
+    # kuat2 lists its known-bad H200 in every job (5659678, 5659679): the gate counts only the other GPUs
+    stub = 'nvidia-smi() { [[ "$*" == *--query-gpu=uuid* ]] && printf "GPU-ok1\\nGPU-bad\\nGPU-ok2\\n"; }\n'
+    assert _bash_lines(stub + 'mre_count_gpus_except "GPU-x, GPU-bad"') == ["2"]
+    assert _bash_lines(stub + 'mre_count_gpus_except "GPU-none"') == ["3"]
+    assert _bash_lines(stub + 'mre_count_gpus_except "GPU-bad" nvidia-smi') == ["2"]
+
+
+@requires_bash
 def test_apptainer_extra_flags_are_recorded_before_the_image_and_default_to_none():
     lines = _bash_lines('MRE_APPTAINER_EXTRA="--cleanenv --no-mount tmp"\n'
                         'mre_apptainer_args img /m /r\nprintf "%s\\n" "${APPTAINER_ARGS[@]}"')

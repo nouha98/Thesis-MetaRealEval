@@ -2237,3 +2237,13 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
     - post_25 differs only in its changed assertion (the last pattern now ends in `_x`), and the run check still separates as required.
   - The author confirmed all 8.
   - *File mix-up on freia.* A mistaken rename briefly put the rebuilt files under the `_v1` names. The first build was restored from the local copy, and the post_25 change was checked in both final files.
+- **Pilot jobs, first submission (2026-12-22).**
+  - *Done.* Render of the confirmed variants: 8 prompts on 6 tasks (job 5659533). Gemma's impossible-variant run: job 5659592, 5.5 min.
+  - *Failed.* The qwen38 job (5659678, 1 min) and the qwen36 job (5659679) both stopped at the job's GPU gate, before any server start or model call.
+    - Both ran on kuat2, and `nvidia-smi` listed one GPU more than allocated: the known-bad H200 `GPU-c83cbb3f…`, which now appears in every job on that node, allocated or not.
+    - The gate requires the listed count to equal `--gpus`. Even with `MRE_EXCLUDE_GPU_UUIDS` set, as for qwen36, the exclusion took effect only after the gate and after the container preflight.
+  - *Fix* (`submit_vllm_generate.sh`, `_vllm_container.sh`). It only acts when `MRE_EXCLUDE_GPU_UUIDS` is set:
+    - the gate counts only the non-excluded GPUs, and requires at least TP of them and no more than allocated, so any other unexpected GPU still stops the job;
+    - the exclusion now comes before the preflights, so the container preflight measures the GPUs the server will use.
+    - Without the variable, the job behaves as before. A bash test covers the new count.
+  - Both qwen jobs are resubmitted unchanged, with the exclusion set.

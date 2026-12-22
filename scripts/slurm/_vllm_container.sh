@@ -101,6 +101,19 @@ mre_count_gpus() {
     "${@:-nvidia-smi}" -L 2>/dev/null | grep -c '^GPU' || true
 }
 
+# mre_count_gpus_except EXCLUDE_CSV [nvidia-smi-command...]  -> number of listed GPUs whose UUID is not excluded.
+# Since 2026-12 kuat2 lists its known-bad H200 (GPU-c83cbb3f...) in every job, allocated or not (jobs 5659678,
+# 5659679), so with MRE_EXCLUDE_GPU_UUIDS the GPU gate counts only the other GPUs.
+mre_count_gpus_except() {
+    local exclude=",${1// /}," n=0 u
+    shift
+    while read -r u; do
+        u="${u// /}"
+        [[ -n "${u}" && "${exclude}" != *",${u},"* ]] && n=$((n + 1))
+    done < <("${@:-nvidia-smi}" --query-gpu=uuid --format=csv,noheader 2>/dev/null)
+    echo "${n}"
+}
+
 # mre_prefetch_weights MODEL_DIR LOG [BUDGET_S] [PARALLEL]
 # Reads every weight file once so vLLM finds them in the page cache, on a clock of
 # its own: qwen38 was ready in minutes while another job on the node was reading

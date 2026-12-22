@@ -101,27 +101,28 @@ export VLLM_ENGINE_READY_TIMEOUT_S="${READY_TIMEOUT}"
 mre_apptainer_args "${IMAGE}" "${MODEL_DIR}" "${REPO_DIR}" "${JOB_DIR}"
 
 # --- Gate 2: GPUs, measured on the host and inside the container -------------
-HOST_GPUS="$(mre_count_gpus)"
-CONT_GPUS="$(mre_count_gpus apptainer exec --nv "${IMAGE}" nvidia-smi)"
+# MRE_EXCLUDE_GPU_UUIDS (comma-separated): a known-bad GPU that the job may see, allocated or not (kuat2 lists
+# GPU-c83cbb3f... in every job since 2026-12). The gate then counts only the other GPUs: at least TP and no more
+# than allocated, so any other unexpected GPU still stops the job. Without it, the count must equal --gpus.
 nvidia-smi -L | tee "${JOB_DIR}/gpus_host.txt"
-[[ "${HOST_GPUS}" == "${GPUS}" ]] || fail_gate gpu_count "allocated GPUs (${HOST_GPUS}) != requested --gpus (${GPUS})"
+if [[ -n "${MRE_EXCLUDE_GPU_UUIDS:-}" ]]; then
+    HOST_GPUS="$(mre_count_gpus_except "${MRE_EXCLUDE_GPU_UUIDS}")"
+    CONT_GPUS="$(mre_count_gpus_except "${MRE_EXCLUDE_GPU_UUIDS}" apptainer exec --nv "${IMAGE}" nvidia-smi)"
+    (( HOST_GPUS >= TP && HOST_GPUS <= GPUS )) || fail_gate gpu_count \
+        "GPUs outside MRE_EXCLUDE_GPU_UUIDS (${HOST_GPUS}) not in [tp=${TP}, --gpus=${GPUS}]"
+else
+    HOST_GPUS="$(mre_count_gpus)"
+    CONT_GPUS="$(mre_count_gpus apptainer exec --nv "${IMAGE}" nvidia-smi)"
+    [[ "${HOST_GPUS}" == "${GPUS}" ]] || fail_gate gpu_count "allocated GPUs (${HOST_GPUS}) != requested --gpus (${GPUS})"
+fi
 [[ "${CONT_GPUS}" == "${HOST_GPUS}" ]] || fail_gate gpu_in_container "container sees ${CONT_GPUS} GPU(s), host has ${HOST_GPUS}"
 (( TP <= HOST_GPUS )) || fail_gate tensor_parallel "tp=${TP} > allocated GPUs ${HOST_GPUS}"
-
-# --- Gate 3: preflights (host: artifact facts incl. revision; container: vLLM) -
-"${PY}" scripts/vllm_feasibility.py "${MODEL_DIR}" --mode host --gpus "${HOST_GPUS}" --tp "${TP}" \
-    --max-model-len "${MAX_LEN}" --no-hash --out "${JOB_DIR}/feasibility.json" > "${JOB_DIR}/feasibility.stdout" 2>&1 \
-    || fail_gate host_preflight "see ${JOB_DIR}/feasibility.json"
-CPF_ARGS=("${MRE_CONTAINER_MODEL_PATH}" --mode container --gpus "${HOST_GPUS}" --tp "${TP}"
-          --max-model-len "${MAX_LEN}" --no-hash --out "${JOB_DIR}/feasibility_container.json")
-[[ -n "${PARSER}" ]] && CPF_ARGS+=(--reasoning-parser "${PARSER}")
-apptainer "${APPTAINER_ARGS[@]}" python3 "${MRE_CONTAINER_SCRIPTS_PATH}/vllm_feasibility.py" "${CPF_ARGS[@]}" \
-    > "${JOB_DIR}/feasibility_container.stdout" 2> "${JOB_DIR}/feasibility_container.stderr" \
-    || fail_gate container_preflight "see ${JOB_DIR}/feasibility_container.json"
+PF_GPUS="${HOST_GPUS}"
 
 # --- optional: never serve on a known-bad GPU (MRE_EXCLUDE_GPU_UUIDS, comma-separated) ---------
-# Request more GPUs than --tp (e.g. --gpus 2 --tp 1); the server sees only the first TP allocated GPUs that are
-# not excluded. Set after the preflights, which check the allocated count.
+# The server, and both preflights, see only the first TP visible GPUs that are not excluded. If the bad GPU can be
+# allocated, request more GPUs than --tp (e.g. --gpus 2 --tp 1). Set before the preflights, so that the container
+# preflight measures the GPUs the server will use.
 if [[ -n "${MRE_EXCLUDE_GPU_UUIDS:-}" ]]; then
     PICK="$(nvidia-smi --query-gpu=index,uuid --format=csv,noheader | mre_pick_gpus "${MRE_EXCLUDE_GPU_UUIDS}" "${TP}")" \
         || fail_gate gpu_exclude "fewer than ${TP} allocated GPU(s) outside MRE_EXCLUDE_GPU_UUIDS"
@@ -137,7 +138,19 @@ if [[ -n "${MRE_EXCLUDE_GPU_UUIDS:-}" ]]; then
         2> "${JOB_DIR}/gpu_exclude.stderr")"
     [[ "${SEEN}" == "${TP}" ]] || fail_gate gpu_exclude_visible \
         "container sees ${SEEN:-no} GPU(s) with CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}, expected ${TP}; see ${JOB_DIR}/gpu_exclude.stderr"
+    PF_GPUS="${TP}"
 fi
+
+# --- Gate 3: preflights (host: artifact facts incl. revision; container: vLLM) -
+"${PY}" scripts/vllm_feasibility.py "${MODEL_DIR}" --mode host --gpus "${PF_GPUS}" --tp "${TP}" \
+    --max-model-len "${MAX_LEN}" --no-hash --out "${JOB_DIR}/feasibility.json" > "${JOB_DIR}/feasibility.stdout" 2>&1 \
+    || fail_gate host_preflight "see ${JOB_DIR}/feasibility.json"
+CPF_ARGS=("${MRE_CONTAINER_MODEL_PATH}" --mode container --gpus "${PF_GPUS}" --tp "${TP}"
+          --max-model-len "${MAX_LEN}" --no-hash --out "${JOB_DIR}/feasibility_container.json")
+[[ -n "${PARSER}" ]] && CPF_ARGS+=(--reasoning-parser "${PARSER}")
+apptainer "${APPTAINER_ARGS[@]}" python3 "${MRE_CONTAINER_SCRIPTS_PATH}/vllm_feasibility.py" "${CPF_ARGS[@]}" \
+    > "${JOB_DIR}/feasibility_container.stdout" 2> "${JOB_DIR}/feasibility_container.stderr" \
+    || fail_gate container_preflight "see ${JOB_DIR}/feasibility_container.json"
 
 # --- weights into the page cache, before the server's clock starts ---------------
 mre_startup_sampler "${JOB_DIR}/startup_samples.log" &

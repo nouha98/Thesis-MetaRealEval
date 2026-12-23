@@ -13,7 +13,10 @@
 #   scripts/slurm/launch_vllm_generate.sh --config config/tier2_runs/full_vllm-qwen38.yaml \
 #       --model qwen38-27b --model-dir /shared/karouin/models/Qwen3.8-27B --gpus 2 \
 #       --constraint gpumem.141gib --mem 128G --reasoning-parser qwen3 \
-#       [--task-range 0-99] [--phases rq1,rq2] [--time 24:00:00] [--run "<script> <args>"]
+#       [--task-range 0-99] [--phases rq1,rq2] [--time 24:00:00] [--run "<script> <args>"] [--exclude kuat2]
+#
+# --exclude passes a node list to sbatch, for a node whose GPU isolation fails the job's GPU gate
+# (kuat2, 2026-12-23: a 2-GPU job sees 3 GPUs, not always the same ones).
 #
 # qwen38 needs --gpus 2: on one H200 (TP=1) vLLM 0.17 stalls on its first request.
 # It also gets --mem 128G: the job's memory limit counts the page cache, and the
@@ -34,7 +37,7 @@ cd "${REPO_DIR}"
 
 CONFIG="" MODEL="" MODEL_DIR="" GPUS=1 TP="" MAX_LEN=73728 PARSER="" EXTRA=""
 TASK_RANGE="" PHASES="rq1,rq2" TIME="24:00:00" RUN=""
-IMAGE="/shared/karouin/containers/vllm-v0.17.0.sif" CONSTRAINT="gpumem.80gib" MEM="64G"
+IMAGE="/shared/karouin/containers/vllm-v0.17.0.sif" CONSTRAINT="gpumem.80gib" MEM="64G" EXCLUDE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --config) CONFIG="$2"; shift 2 ;;
@@ -52,6 +55,7 @@ while [[ $# -gt 0 ]]; do
         --image) IMAGE="$2"; shift 2 ;;
         --constraint) CONSTRAINT="$2"; shift 2 ;;
         --mem) MEM="$2"; shift 2 ;;
+        --exclude) EXCLUDE="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -92,6 +96,7 @@ sbatch --parsable \
     --gres="gpu:${GPUS}" \
     --constraint="${CONSTRAINT}" \
     --mem="${MEM}" \
+    ${EXCLUDE:+--exclude="${EXCLUDE}"} \
     --time="${TIME}" \
     --output="${LOG_DIR}/slurm-%j.out" \
     --error="${LOG_DIR}/slurm-%j.err" \

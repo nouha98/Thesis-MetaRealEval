@@ -149,6 +149,12 @@ def render_record(bench, task, inst: dict, buggy: str, v_file: str, g_texts: lis
 # run
 # ---------------------------------------------------------------------------
 
+class NoResponse(Exception):
+    """A call that got no answer after the client's retries (10.18 log, 2026-12-24). It is not a model answer, so
+    the unit is not written and a rerun redoes it with the same seeds; answers already received come back from the
+    response cache (§8, missing runs)."""
+
+
 def overflow_error(exc: BaseException) -> bool:
     """HTTP 400 for a prompt + max_tokens over the served context (rq2.generator._failure_status)."""
     text = str(exc).lower()
@@ -211,8 +217,7 @@ async def run_model(args, cfg, llm_cfg) -> dict:
             except Exception as exc:
                 if overflow_error(exc):
                     raise loop.ContextOverflow(str(exc)[:300]) from exc
-                return "", {"seed": seed, "seconds": round(time.monotonic() - t0, 1),
-                            "error": f"{type(exc).__name__}: {exc}"[:300]}
+                raise NoResponse(f"{label} run {run} {arm} call {call}: {type(exc).__name__}: {exc}"[:300]) from exc
             return (r.choices or [""])[0], {"seed": seed, "seconds": round(time.monotonic() - t0, 1),
                                             "usage": r.meta.get("usage"), "cache_hit": r.meta.get("cache_hit", False),
                                             "finish_reason": (r.finish_reasons or [None])[0]}
@@ -225,13 +230,17 @@ async def run_model(args, cfg, llm_cfg) -> dict:
             async with v_sem:
                 return await asyncio.to_thread(public_v, bench, task, code, p["v_file"], p["v_tests"], timeout_s)
         t0 = time.monotonic()
-        if kind == "C":
-            res = await loop.run_c(ask, run_v, extract, p["c_messages"], k=args.k)
-        else:
-            order = ("A", "B") if key(cfg.extensions.seed, SEED_TAG, "arms", label, args.model, run) % 2 == 0 else ("B", "A")
-            if args.arms == "A":                           # impossible-variant probe: arm A only (§7)
-                order = ("A",)
-            res = await loop.run_unit(ask, run_v, extract, p["messages"], k=args.k, order=order)
+        try:
+            if kind == "C":
+                res = await loop.run_c(ask, run_v, extract, p["c_messages"], k=args.k)
+            else:
+                order = ("A", "B") if key(cfg.extensions.seed, SEED_TAG, "arms", label, args.model, run) % 2 == 0 else ("B", "A")
+                if args.arms == "A":                       # impossible-variant probe: arm A only (§7)
+                    order = ("A",)
+                res = await loop.run_unit(ask, run_v, extract, p["messages"], k=args.k, order=order)
+        except NoResponse as exc:
+            print(f"no response, unit not written (rerun to redo it): {exc}", file=sys.stderr, flush=True)
+            return "failed"
         for c in res["calls"]:
             c["v"] = strip_stdout(c["v"])
         rec = {"kind": kind, "instance_id": inst["instance_id"], "task": inst["task"], "group_id": inst["group_id"],
@@ -247,7 +256,7 @@ async def run_model(args, cfg, llm_cfg) -> dict:
     units = units_for(insts, args.runs, args.model, cfg.extensions.seed)
     results = await asyncio.gather(*(do(*u) for u in units))
     return {"model": args.model, "units": len(units), "done": results.count("done"),
-            "skipped": results.count("skipped")}
+            "skipped": results.count("skipped"), "failed": results.count("failed")}
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +419,7 @@ def main(argv=None) -> int:
         else:
             return 0 if res["passed"] else 1
     print(json.dumps(res, indent=1))
-    return 0
+    return 1 if res.get("failed") else 0                 # units without a response: rerun the same command
 
 
 if __name__ == "__main__":

@@ -30,12 +30,18 @@ def test_units_for_order_and_arm_c():
 
 class FakeClient:
     calls = []
+    no_response = set()                     # salts that fail once without an answer (gateway timeout)
 
     def __init__(self, llm, cache):
         pass
 
     async def complete_detailed(self, model, messages, *, temperature, max_tokens, n, seed, cache_salt):
         FakeClient.calls.append({"seed": seed, "salt": cache_salt, "max_tokens": max_tokens})
+        if cache_salt in FakeClient.no_response:
+            FakeClient.no_response.discard(cache_salt)
+            err = RuntimeError("TransportFailure: no response after 5 attempt(s); last: Error code: 408")
+            err.status_code = 408
+            raise err
         _, label, run, arm, call = cache_salt.split(":")
         if (run, arm, call) == ("1", "B", "3"):
             err = RuntimeError("This model's maximum context length is 98304 tokens")
@@ -58,7 +64,7 @@ def env(tmp_path, monkeypatch):
     import meta_real_eval.core.cache as cache
     import meta_real_eval.core.llm_client as lc
     import meta_real_eval.rq2.generator as gen
-    FakeClient.calls = []
+    FakeClient.calls, FakeClient.no_response = [], set()
     task = SimpleNamespace(label="T", task_id="RealClassEval/csn/snippet_1", target="C")
     monkeypatch.setattr(rp.ec, "load_tasks", lambda cfg, ungated: ({"T": task}, True))
     monkeypatch.setattr(mb, "get_benchmark", lambda cfg: object())
@@ -85,7 +91,7 @@ def env(tmp_path, monkeypatch):
 def test_run_model_writes_units_resumes_and_maps_overflow(env):
     args, cfg = env
     res = asyncio.run(rp.run_model(args, cfg, SimpleNamespace(llm=None)))
-    assert res == {"model": "m", "units": 4, "done": 4, "skipped": 0}
+    assert res == {"model": "m", "units": 4, "done": 4, "skipped": 0, "failed": 0}
     root = args.out / "runs" / "m" / "T"
     u0 = json.loads((root / "g1" / "run_0.json").read_text(encoding="utf-8"))
     assert u0["submission"]["A"]["call"] == 2 and u0["submission"]["A"]["code"] == FIXED
@@ -102,6 +108,20 @@ def test_run_model_writes_units_resumes_and_maps_overflow(env):
     n = len(FakeClient.calls)
     res2 = asyncio.run(rp.run_model(args, cfg, SimpleNamespace(llm=None)))
     assert res2["skipped"] == 4 and len(FakeClient.calls) == n                    # resume: finished units are not re-run
+
+
+def test_a_call_without_answer_leaves_the_unit_unwritten_and_a_rerun_redoes_it(env):
+    """10.18 log (2026-12-24): a gateway timeout is not a model answer, so it never counts as a used call."""
+    args, cfg = env
+    FakeClient.no_response = {f"{rp.SEED_TAG}:T/C:0:C:2", f"{rp.SEED_TAG}:T/g1:1:shared:1"}
+    res = asyncio.run(rp.run_model(args, cfg, SimpleNamespace(llm=None)))
+    assert res == {"model": "m", "units": 4, "done": 2, "skipped": 0, "failed": 2}
+    root = args.out / "runs" / "m" / "T"
+    assert not (root / "C" / "run_0.json").exists() and not (root / "g1" / "run_1.json").exists()
+    res2 = asyncio.run(rp.run_model(args, cfg, SimpleNamespace(llm=None)))
+    assert res2 == {"model": "m", "units": 4, "done": 2, "skipped": 2, "failed": 0}
+    c0 = json.loads((root / "C" / "run_0.json").read_text(encoding="utf-8"))
+    assert c0["submission"]["C"]["call"] == 2 and all("error" not in c["meta"] for c in c0["calls"])
 
 
 def test_freeze_verify_and_summary(tmp_path):

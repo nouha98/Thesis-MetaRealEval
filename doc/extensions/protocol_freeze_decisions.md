@@ -2471,7 +2471,17 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - whole-source has a median of 3 groups per task;
   - so the 90% half-width of S2 − W is about 0.05–0.08 at 75 tasks and 0.03–0.05 at about 200, and the number of sites barely changes it.
 - *Accepted outcomes:* on the confirmed population, a *practically equivalent* reading is not expected. A difference must be about 0.08 for its CI to exclude 0. *Inconclusive* is an accepted, reported outcome. Equivalence is read only on the all-task population.
-- *Before the freeze,* a read-only freia computation over `witness/full` and the explicit P verdicts replaces the projection with the confirmed SD and n.
+- *Measured on freia (2026-12-24;* `scripts/f1_precision_input.py` over `witness/full` with the explicit P verdicts of 10.16, `results_tier2_ext/sites/precision/precision_input.json`*):* per-task W − O differences and the projected 90% half-width of S2 − W at heterogeneity 1× and 12 S2 groups per task:
+
+  | population | paired tasks | SD | between | within | half-width | ≤ δ? |
+  |---|---|---|---|---|---|---|
+  | historical | 203 | 0.334 | 0.076 | 0.035 | 0.039 | yes |
+  | supported, historical | 73 | 0.335 | 0.080 | 0.032 | 0.066 | no |
+  | primary confirmed | 75 | 0.365 | 0.096 | 0.038 | 0.070 | no (at 6, 12 or 24 groups) |
+  | full trace | 82 | 0.321 | 0.065 | 0.038 | 0.059 | only at 24 groups |
+  | unresolved counted as survived | 97 | 0.362 | 0.098 | 0.034 | 0.061 | no |
+
+  So on the confirmed population a difference must be about 0.08 for its 95% CI to exclude 0, and *practically equivalent* is out of reach. The S2 − W task set is also smaller than 75, because tasks without a site drop out. On the all-task population (about 200 tasks) equivalence is reachable. This confirms the reading above before any Feature 1 outcome exists.
 - *Coverage rule for S* (yield only; no kill rate is looked at): the smallest S ∈ {6, 9, 12} such that, in the pilot, at least 90% of the development tasks with a site have ≥2 distinct ok S2 groups for every model.
 
 #### 9. Wording

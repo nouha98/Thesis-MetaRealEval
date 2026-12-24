@@ -1,0 +1,168 @@
+"""Site enumeration for location-based LLM mutation (Feature 1, protocol 10.19)."""
+
+from __future__ import annotations
+
+import ast
+
+from meta_real_eval.rq1.mutation_sites import (
+    KINDS, LLMORPHEUS_KINDS, Site, check_spans, coverage, draw_sites, edit_kind, edit_spans, edited_nodes,
+    enumerate_sites, operator_point_spans, splice,
+)
+from meta_real_eval.stage0.corpus_builder import generate_mutants
+
+SRC = '''import math
+
+LABEL = "naïve café"  # non-ASCII before every site: byte offsets differ from characters
+
+
+def helper(x):
+    return x + 1
+
+
+class Box(object):
+    """A box."""
+
+    LIMIT = 3
+
+    def __init__(self, items, scale=2):
+        """Make it."""
+        super().__init__()
+        self.items = list(items)
+        self.scale = scale
+        self.count = 0
+
+    def total(self, extra=helper(1)):
+        """Sum."""
+        def inner(y=len("ä")):
+            return y
+        s = 0
+        for i, v in enumerate(self.items):
+            if v > self.LIMIT and i % 2 == 0:
+                s += v * self.scale
+            elif v < 0:
+                s -= 1
+        while s > 100:
+            s = s // 2
+        self.count += 1
+        msg = f"total {len(self.items)} é"
+        vals = [w * 2 for w in self.items if w]
+        print(
+            msg,
+            s,
+        )
+        return max(s, extra, key=abs) + math.floor(1.5)
+
+    def kind(self, x):
+        match x:
+            case 1:
+                return "one"
+        return str()
+
+    def ratio(self) -> float:
+        r: float = self.count / max(1, len(self.items))
+        return r
+'''
+
+
+def box_scope(tree):
+    for n in tree.body:
+        if isinstance(n, ast.ClassDef) and n.name == "Box":
+            return [m for m in n.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return []
+
+
+def by_sub(sites):
+    out = {}
+    for s in sites:
+        out.setdefault(s.subkind, []).append(s.original)
+    return out
+
+
+def test_every_kind_found_and_exclusions_hold():
+    sites = enumerate_sites(SRC, box_scope)
+    subs = by_sub(sites)
+    assert subs["if_test"] == ["v > self.LIMIT and i % 2 == 0", "v < 0"]
+    assert subs["while_test"] == ["s > 100"]
+    assert subs["match_subject"] == ["x"]
+    assert subs["for_target"] == ["i, v"] and subs["for_iter"] == ["enumerate(self.items)"]
+    assert subs["for_header"] == ["i, v in enumerate(self.items)"]
+    assert subs["comp_iter"] == ["self.items"] and subs["comp_if"] == ["w"]
+    assert "super" not in subs["callee"]                         # inner super() skipped ...
+    assert "super().__init__" in subs["callee"]                  # ... the outer callee is a site
+    assert "max(s, extra, key=abs)" not in subs["callee"]
+    assert "max" in subs["callee"] and "key=abs" in subs["keyword"]
+    assert "s, extra, key=abs" in subs["all_args"]
+    assert "" in subs["all_args"]                                # str(): the empty gap
+    # f-string parts, nested defaults and decorators-args, the multi-line print are not sites
+    flat = [s.original for s in sites]
+    assert "len(self.items)" not in flat or all(s.line != 36 for s in sites if s.original == "len(self.items)")
+    assert 'len("ä")' not in flat and "helper(1)" not in flat
+    assert "print" not in subs["callee"] and "msg" not in subs.get("arg", [])
+    # py_expr covers the statements LLMorpheus cannot reach
+    assert "s // 2" in subs["assign_value"] and "1" in subs["augassign_value"]
+    assert "self.count / max(1, len(self.items))" in subs["annassign_value"]
+    assert {s.kind for s in sites} == set(KINDS)
+
+
+def test_spans_are_exact_bytes_and_splice_round_trips():
+    sites = enumerate_sites(SRC, box_scope)
+    assert check_spans(SRC, sites) == []
+    for s in sites:
+        assert splice(SRC, s, s.original) == SRC
+    assert len({s.site_id for s in sites}) == len(sites)
+
+
+def test_enumeration_is_deterministic_and_json_round_trips():
+    a, b = enumerate_sites(SRC, box_scope), enumerate_sites(SRC, box_scope)
+    assert a == b
+    assert [Site.from_json(s.to_json()) for s in a] == a
+
+
+def test_without_extension_only_llmorpheus_kinds():
+    assert {s.kind for s in enumerate_sites(SRC, box_scope, include_extension=False)} <= set(LLMORPHEUS_KINDS)
+
+
+def test_draws_are_nested_keyed_and_independent():
+    sites = enumerate_sites(SRC, box_scope)
+    d6 = draw_sites("T", sites, seed=1, n_primary=6)
+    d9 = draw_sites("T", sites, seed=1, n_primary=9)
+    assert [s.site_id for s in d6.primary] == [s.site_id for s in d9.primary][:6]
+    assert all(s.kind in LLMORPHEUS_KINDS for s in d9.primary)
+    assert all(s.kind == "py_expr" for s in d9.extension) and len(d9.extension) == 2
+    assert draw_sites("T", sites, seed=2, n_primary=6).primary != d6.primary or len(sites) < 7
+    assert d6.extension == d9.extension                      # independent of the primary size
+
+
+def test_operator_points_map_stage0_mutants_to_their_nodes():
+    mutants = generate_mutants("", SRC, "", ["AOR", "ROR"], max_per_operator=20, seed=3)
+    dicts = [{"description": m.description, "code": m.code} for m in mutants]
+    spans = operator_point_spans(SRC, dicts)
+    assert spans
+    data = SRC.encode("utf-8")
+    for m in mutants:
+        es = edit_spans(SRC, m.code)
+        assert es and len(es) == 1
+        a, b = es[0]
+        assert any(x <= a and b <= y for x, y in spans), (m.description, data[a:b])
+    sites = enumerate_sites(SRC, box_scope)
+    d = draw_sites("T", sites, seed=1, n_primary=6, operator_points=spans)
+    assert d.enriched and all(any(s.start <= a and b <= s.end for a, b in spans) for s in d.enriched)
+
+
+def test_edit_kind_locates_site_edits_and_other_edits():
+    sites = enumerate_sites(SRC, box_scope)
+    cond = next(s for s in sites if s.subkind == "while_test")
+    assert edit_kind(SRC, splice(SRC, cond, "s >= 100"), sites) == "cond"
+    ret = next(s for s in sites if s.subkind == "return_value" and s.original == "r")
+    assert edit_kind(SRC, splice(SRC, ret, "-r"), sites) == "other"
+    assert edit_kind(SRC, SRC.replace('"""Sum."""', '"""Total."""'), sites) == "none"   # docstrings ignored
+    tree_nodes = edited_nodes(SRC, splice(SRC, cond, "s >= 100"))
+    assert tree_nodes is not None and len(tree_nodes[1]) == 1
+
+
+def test_coverage_counts_reachable_code():
+    sites = enumerate_sites(SRC, box_scope)
+    c = coverage(SRC, box_scope, sites)
+    assert c["statements"] > 0 and c["operator_points"] > 0
+    assert c["llmorpheus"]["statements_covered"] < c["with_py_expr"]["statements_covered"] <= c["statements"]
+    assert c["llmorpheus"]["operator_points_covered"] <= c["with_py_expr"]["operator_points_covered"] <= c["operator_points"]

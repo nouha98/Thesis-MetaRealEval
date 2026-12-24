@@ -1,0 +1,196 @@
+"""Feature 1 scripts (protocol 10.19): attempts, the no-answer policy, summary, export, compare."""
+
+import asyncio
+import json
+import sys
+from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import freeze_sites as fs  # noqa: E402
+import run_site_mutation as rsm  # noqa: E402
+import site_common as sc  # noqa: E402
+
+from meta_real_eval.oracles.fault_groups import build_groups  # noqa: E402
+from meta_real_eval.rq1 import location_mutator as lm  # noqa: E402
+from meta_real_eval.rq1.mutation_sites import coverage, enumerate_sites, operator_point_spans  # noqa: E402
+from tests.test_rq1.test_mutation_sites import SRC, box_scope  # noqa: E402
+
+
+def draft_for(tmp_path: Path) -> tuple[Path, dict]:
+    sites = enumerate_sites(SRC, box_scope)
+    info = {"source": SRC, "sites": sites, "operator_points": operator_point_spans(SRC, []),
+            "coverage": coverage(SRC, box_scope, sites)}
+    rec = sc.task_draft("T", info, 20261112)
+    d = {"prompt_hashes": lm.prompt_hashes(), "tasks": {"T": rec}, "python": "3.12"}
+    p = tmp_path / "draft.json"
+    p.write_text(json.dumps(d), encoding="utf-8")
+    return p, rec
+
+
+def while_site():
+    return next(s for s in enumerate_sites(SRC, box_scope) if s.subkind == "while_test")
+
+
+def fake_ask(answers):
+    calls = []
+
+    async def ask(messages, attempt):
+        calls.append(attempt)
+        return answers[attempt - 1], {"seed": attempt}
+    return ask, calls
+
+
+def fenced(*opts):
+    return "\n".join(f"Option {i}:\n```\n{o}\n```\nbecause." for i, o in enumerate(opts, 1)) + "\nDONE."
+
+
+def test_run_unit_stops_at_the_first_attempt_with_an_ok_option():
+    ask, calls = fake_ask([fenced("s > 100", "s >= (100"), fenced("s >= 100", "s < 100", "s > 100")])
+    u = asyncio.run(rsm.run_unit(ask, SRC, while_site(), "S2"))
+    assert calls == [1, 2] and u["status"] == "ok" and u["n_ok"] == 2
+    assert [r["status"] for r in u["attempts"][0]["results"]] == ["identical", "syntax"]
+    assert [r["status"] for r in u["attempts"][1]["results"]] == ["ok", "ok", "identical"]
+    ok = u["attempts"][1]["results"][0]
+    assert ok["code_sha256"] == sc.sha256(ok["code"]) and ok["flags"] == {"unbound_name": [], "unknown_self_attr": []}
+
+
+def test_run_unit_gives_up_after_four_attempts_without_an_ok_option():
+    ask, calls = fake_ask(["no code here"] * 4)
+    u = asyncio.run(rsm.run_unit(ask, SRC, while_site(), "S1"))
+    assert calls == [1, 2, 3, 4] and u["status"] == "no_ok" and u["n_ok"] == 0
+
+
+class FlakyClient:
+    def __init__(self, fail_times):
+        self.fail_times, self.seeds = fail_times, []
+
+    async def complete_detailed(self, model, messages, **kw):
+        self.seeds.append(kw["seed"])
+        if len(self.seeds) <= self.fail_times:
+            raise TimeoutError("gateway 408")
+        return SimpleNamespace(choices=[fenced("s >= 100")], meta={"usage": {"prompt_tokens": 5, "completion_tokens": 7}},
+                               finish_reasons=["stop"])
+
+
+def test_no_answer_policy_same_seed_then_one_redraw_then_missing():
+    ok = FlakyClient(fail_times=4)                     # 1 + 3 redos fail, the re-drawn seed answers
+    ask = rsm.make_ask(ok, "m", 1, "T", "w", "S1", 100, 0.9)
+    text, meta = asyncio.run(ask([], 1))
+    assert len(set(ok.seeds[:4])) == 1 and ok.seeds[4] != ok.seeds[0] and meta["redraw"] == 1
+    assert len(meta["transport_errors"]) == 4
+    gone = FlakyClient(fail_times=99)
+    with pytest.raises(rsm.MissingTransport):
+        asyncio.run(rsm.make_ask(gone, "m", 1, "T", "w", "S1", 100, 0.9)([], 1))
+    assert len(gone.seeds) == 1 + sc.SAME_SEED_REDOS + sc.REDRAWS
+
+
+def test_seeds_differ_by_arm_model_attempt_and_redraw():
+    base = sc.request_seed(1, "T", "w", "S1", "m", 1)
+    assert base == sc.request_seed(1, "T", "w", "S1", "m", 1)
+    others = {sc.request_seed(1, "T", "w", "S2", "m", 1), sc.request_seed(1, "T", "w", "S1", "n", 1),
+              sc.request_seed(1, "T", "w", "S1", "m", 2), sc.request_seed(1, "T", "w", "S1", "m", 1, 1)}
+    assert base not in others and len(others) == 4
+
+
+def write_unit(out, model, site, arm, status_codes):
+    results = []
+    for code in status_codes:
+        if code is None:
+            results.append({"status": "syntax", "replacement": "x"})
+        else:
+            results.append({"status": "ok", "replacement": "x", "code": code, "flags": {}})
+    sc.write_json_atomic(sc.unit_path(out, model, "T", site.site_id, arm),
+                         {"task": "T", "site_id": site.site_id, "kind": site.kind, "subkind": site.subkind, "arm": arm,
+                          "model": model, "status": "ok", "attempts": [{"attempt": 1, "n_options": len(results),
+                                                                         "results": results, "meta": {}}]})
+
+
+def test_summary_coverage_rule_and_export_feed_build_groups(tmp_path):
+    draft, rec = draft_for(tmp_path)
+    by_id = sc.sites_by_id(rec)
+    prim = [by_id[i] for i in rec["draws"]["primary"][:6]]
+    out = tmp_path / "pilot"
+    w = while_site()
+    m1 = lm.validate(SRC, w, "s >= 100")["code"]
+    m2 = lm.validate(SRC, w, "s > 101")["code"]
+    for model in ("a", "b"):
+        write_unit(out, model, prim[0], "S2", [m1, None])
+        write_unit(out, model, prim[1], "S2", [m2])
+        write_unit(out, model, prim[0], "S1", [m1])
+    res = rsm.summary(Namespace(draft=draft, out=out))
+    assert res["coverage_rule"][6] == {"tasks": 1, "qualified": 1, "share": 1.0} and res["chosen_S"] == 6
+    assert res["funnel"]["a|S2|" + prim[0].kind]["ok"] >= 1
+    exp = rsm.export(Namespace(draft=draft, out=out))
+    recs = [json.loads(line) for line in Path(exp["file"]).read_text(encoding="utf-8").splitlines()]
+    assert exp["records"] == 6 and {r["source"] for r in recs} == {"llm_site"}
+    groups = build_groups(recs)["T"]
+    assert len(groups) == 2                                    # m1 (both models, both arms) and m2
+    assert any(len(g["members"]) == 4 for g in groups.values())
+
+
+def test_summary_rule_fails_when_one_model_has_too_few_programs(tmp_path):
+    draft, rec = draft_for(tmp_path)
+    by_id = sc.sites_by_id(rec)
+    out = tmp_path / "pilot"
+    code = lm.validate(SRC, while_site(), "s >= 100")["code"]
+    write_unit(out, "a", by_id[rec["draws"]["primary"][0]], "S2", [code])
+    res = rsm.summary(Namespace(draft=draft, out=out))
+    assert res["coverage_rule"][6]["qualified"] == 0 and res["chosen_S"] is None
+
+
+def test_compare_reports_differences(tmp_path, capsys):
+    draft, _ = draft_for(tmp_path)
+    other = json.loads(draft.read_text(encoding="utf-8"))
+    assert fs.compare(Namespace(a=draft, b=draft)) == 0
+    other["tasks"]["T"]["sites"] = other["tasks"]["T"]["sites"][1:]
+    p = tmp_path / "other.json"
+    p.write_text(json.dumps(other), encoding="utf-8")
+    assert fs.compare(Namespace(a=draft, b=p)) == 1
+    assert "sites differs" in capsys.readouterr().out
+
+
+def test_run_command_with_a_fake_client_writes_units_resumes_and_records_missing(tmp_path, monkeypatch):
+    draft, rec = draft_for(tmp_path)
+    dead = rec["draws"]["primary"][0]                     # every call for this site gets no answer
+
+    class FakeClient:
+        calls = 0
+
+        def __init__(self, llm, cache):
+            pass
+
+        async def complete_detailed(self, model, messages, **kw):
+            FakeClient.calls += 1
+            if dead in kw["cache_salt"]:
+                raise TimeoutError("408")
+            return SimpleNamespace(choices=[fenced("None", "0")], meta={"usage": {"prompt_tokens": 3}},
+                                   finish_reasons=["stop"])
+
+    import meta_real_eval.core.llm_client as llm_client
+    monkeypatch.setattr(llm_client, "InnkubeClient", FakeClient)
+    monkeypatch.setattr(rsm, "sources_for", lambda cfg, args, d: {"T": SRC})
+    args = Namespace(draft=draft, out=tmp_path / "pilot", model="m", max_concurrent=2, max_tokens=50, temperature=0.9,
+                     s=6, tasks="all", ungated=True)
+    cfg = SimpleNamespace(extensions=SimpleNamespace(seed=20261112))
+    res = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    n_units = 2 * len(sc.drawn_site_ids(rec, 6))
+    assert res["units"] == n_units and res["missing_transport"] == 2
+    gone = json.loads(sc.unit_path(args.out, "m", "T", dead, "S1").read_text(encoding="utf-8"))
+    assert gone["status"] == "missing_transport" and gone["attempts"] == []
+    first = FakeClient.calls
+    again = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    assert again["skipped"] == n_units and FakeClient.calls == first          # resume: nothing re-sent
+
+
+def test_draft_with_other_prompts_is_refused(tmp_path):
+    draft, _ = draft_for(tmp_path)
+    d = json.loads(draft.read_text(encoding="utf-8"))
+    d["prompt_hashes"]["S1"] = "0" * 64
+    draft.write_text(json.dumps(d), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        rsm.load_draft(draft)

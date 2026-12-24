@@ -2346,3 +2346,164 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - *gemma:* 1.33M used + 5.45M + 0.45M = 7.2M ≤ 15M, so replicate 2 starts, in one job together with the redo of the 31 units (`--runs 2`).
   - *Time limits:* qwen38 24 h (48 GPU-hours), qwen36 12 h (12); probe arm qwen38 2 h (4), qwen36 2 h (2). In total 66 ≤ 80 − 10.95 = 69.05.
   - Before the jobs start, units with a call without an answer are moved aside for every model, so the qwen38 units of replicate 1 are covered before their check.
+
+### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; DRAFT, to be adopted by the author before any model call)
+
+*Status:* draft. Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
+
+**Why.** RQ1 found that LLM-written faults are killed less often than operator faults (primary gap −0.230 after 10.16, 75 tasks). All LLM faults so far come from one procedure: the whole class is rewritten and the model chooses where the fault goes. RQ1-S asks whether the conclusion still holds when LLM faults come from a second, published procedure, LLMorpheus (Tip, Bell and Schäfer, TSE 2025), adapted to Python.
+
+**Two methodologies.**
+- *Methodology 1 (unchanged):* Stage 0 operators (AOR/ROR/SDL) and the whole-source mutator (`rq1/llm_mutator.py`). Their stored faults, `fault_split_v1.json` and the RQ1 record (with the 10.16 correction) are not touched.
+- *Methodology 2 (new, additional):* one placeholder at a chosen site, and the model proposes replacements. It is not a replacement for methodology 1.
+
+#### 1. Sites (`src/meta_real_eval/rq1/mutation_sites.py`)
+- *Scope:* the bodies of the methods of the class under test (`bench.sdl_scope`, as Stage 0 SDL).
+- *Excluded:*
+  - docstrings;
+  - decorators, arguments and annotations of nested functions;
+  - class-level statements;
+  - anything inside an f-string (part positions differ between Python 3.11 and 3.12).
+- *LLMorpheus kinds:*
+  - `cond`: `If.test`, `While.test`, `Match.subject`;
+  - `loop`: `For.target`, `For.iter`, the header `target in iter`;
+  - `loop_comp` / `cond_comp`: comprehension iterators and filters, tagged;
+  - `call`: the callee (receiver included), each positional argument, each keyword argument, and `all_args` (first to last argument when there are at least two, or the empty gap of `()`). The inner `super()` is skipped.
+- *One-line rule:* a site spans one line, and a call is considered only if its end line − start line ≤ 1 (LLMorpheus's `maxLinesInPlaceHolder` = 1).
+- *Extension kind `py_expr` (not LLMorpheus):* the value of `Return`, `Assign`, `AugAssign`, `AnnAssign`.
+- *Spans* are UTF-8 byte offsets. A replacement is spliced byte for byte; every other byte stays identical.
+- *Checked before this draft* (351 evaluation references; plan P2):
+  - 0 span problems, and splicing the original back is the identity everywhere;
+  - no reference has a multi-line call, so the one-line rules remove no site;
+  - 196 call sites lie inside f-strings and are excluded.
+- *Coverage:*
+  - statements in method bodies holding a site: 60.8% (LLMorpheus kinds), 94.3% (with `py_expr`);
+  - AOR/ROR points inside a site: 57.8% and 98.9%;
+  - 45 tasks have no LLMorpheus-kind site (abstract or trivial classes).
+
+#### 2. Draws (keyed, nested, independent)
+- *Keys:* rank = `sha256(20261112|f1-sites|task|draw|site_id)`. The first n in rank order are drawn, so a larger draw contains the smaller one.
+- *Primary:* S sites of the LLMorpheus kinds per task, or all if fewer. S ∈ {6, 9, 12} is fixed at the freeze by the coverage rule (§8).
+- *Extension:* up to 2 `py_expr` sites per task (the "+ py_expr" sensitivity).
+- *Enriched:* up to 2 LLMorpheus-kind sites whose span contains a node edited by a stored Stage 0 AOR/ROR mutant. The mutant is mapped by its description's slot index on Stage 0's own enumeration; nothing is regenerated.
+- The draws are analysed separately and never pooled. A site in two draws is generated once (by site id).
+
+#### 3. Arms and prompts (`src/meta_real_eval/rq1/location_mutator.py`)
+- *Common to both arms:*
+  - the module with `<PLACEHOLDER>` at the site (LLMorpheus's whitespace normalisation inside parentheses; a module longer than 200 lines is cut to the placeholder line ± 100);
+  - the original fragment;
+  - three answers as fenced single-line code blocks, each with an explanation, ending with "DONE." (LLMorpheus `template-full`).
+- *S1, faithful:* LLMorpheus's system prompt (mutation testing expert) and instruction ("a buggy code fragment that has different behavior…", with its sentence suggesting operator, constant, variable or call changes).
+- *S2, instruction-matched:* our whole-source instruction restated for a placeholder ("exactly ONE subtle semantic fault … realistic … NOT a trivial operator swap"). The sentence suggesting operator changes is dropped, because it contradicts that instruction.
+- *Pinned* (`tests/test_rq1/test_location_mutator.py`; sha256 of the system and user templates):
+  - S1 `f560989c4ffc4489e27162759b0467330f15dfab237fb862118ae26ef4b65885`;
+  - S2 `322409aba109298ece0da994051393fee84bccd1b9122469edca216eae85a5aa`.
+
+#### 4. Generation
+- *Models and settings:* the three RQ1 models, at model-card sampling (the profile temperature overrides the caller's, as for the whole-source mutants), `rq1.max_tokens`, n = 1 per request.
+- *Units and seeds:* one request per (task, site, arm, model). Seed = `sha256(20261112|f1|task|site|arm|model|attempt)` mod 2³¹. Responses go to a separate cache.
+- *Retry:* if no option of an answer passes the funnel, a new attempt is sent with a new seed, up to 4 attempts. This is the attempt count of the whole-source mutator; there are no fault hints. The attempt index is recorded.
+- *A call without an answer* (a transport failure after the client's retries) is not an attempt:
+  - it is redone with the same seed, at most 3 times;
+  - then once with a re-drawn seed, which is outcome-blind;
+  - then the unit is recorded as missing (transport). Missing units are reported by arm and model.
+- *Isolation from RQ5* (binding until RQ5 is graded):
+  - Feature 1 code lives on its own branch, with a separate freia worktree, and changes no file RQ5 loads (list in the plan);
+  - gemma calls run only while no RQ5 gemma job runs, with a client limit of 4;
+  - vLLM jobs are named `f1-…`, run with `--nice`, and have their own cost log;
+  - pilot ceiling: ≤10 GPU-hours and ≤1M gemma tokens.
+
+#### 5. Validation funnel and provenance
+- *Order:*
+  1. extract the fenced blocks (at most 3, in order);
+  2. `multi_line`;
+  3. strip repeated callee arguments;
+  4. `identical` (same text);
+  5. `denied`: a minimal safety list (dynamic code execution, process control, blocking input, `yield`/`await`/`:=`), applied only if the original fragment does not already match it;
+  6. `syntax`: the spliced module does not parse;
+  7. `scope`: the mutant differs from the reference outside the site's anchor;
+  8. `identical` (same AST);
+  9. `ok`.
+- *Static flags* (unbound name, unknown `self` attribute) are computed with the same function on every source (for operator and whole-source mutants, on their edited nodes). They feed a sensitivity and never filter.
+- *Provenance per mutant:* arm, site id, kind and subkind, draws, model, attempt, option index, prompt and answer hashes, request metadata.
+
+#### 6. Groups and the joint evaluation (one environment for every source)
+- *Groups:* every ok site mutant joins `fault_groups.build_groups` with source `llm_site`, together with the stored operator and whole-source records of its task.
+  - A group with several sources (or both arms) counts for each.
+  - The overlap shares are reported: site ∩ operator (the analogue of LLMorpheus's "mutants StrykerJS cannot produce"), S1 ∩ S2, site ∩ whole-source.
+- *P verdict for every group, whatever its equivalence verdict:* killed = P does not pass on the group's representative program, with the RQ1 rule. A whole-suite timeout is re-run once alone, and a lasting timeout is recorded with its reason ("missing"), never as a kill.
+- *Historical equivalence filter:* re-run for all sources and reported. No confirmatory population depends on it (10.16).
+- *Witnesses:* on the 98 supported evaluation tasks, with the G2 settings and frozen, stored Hypothesis pools, all sources in one job.
+- *Kill type:* the stored outcomes have no exception type, so a crash cannot be told from an assertion failure per test. As in RQ5 (10.17 §2), "fails every test" is recorded as the crash proxy and drives the crash-kill sensitivity.
+- *Reference check per task:* P is first run on the reference. A runner error stops the task with `error.txt` (an environment problem, never a row of missing verdicts; RQ5 Phase 3 lesson, 10.17 §15). A reference that does not pass P is recorded, and the analysis leaves that task out and lists it.
+
+#### 7. Endpoints
+- *Unit:* the fault group; per-task kill rates per source; equal task weights; task-cluster bootstrap, B = 2,000, seed 20261224.
+- *Primary:* the change in the operator gap between S2 and whole-source (W) on primary confirmed (D3) groups. Per task the operator rate cancels, so this is the paired per-task S2 − W difference in kill rate. It is computed on the tasks where S2, W and operators all have groups.
+- *Secondary (Holm, 4):*
+  - S1 − S2, paired by site (both arms at the same site);
+  - S1 − operators;
+  - S2 − operators;
+  - S1 − W.
+  - The W − operator gap on the same tasks is reported as the reference. The enriched draw is reported separately (LLM vs operator at the same site).
+- *Sensitivities:*
+  - whole-source first-attempt mutants only (no fault hint);
+  - kind-matched: whole-source groups whose edit lies inside a cond / loop / call site (`mutation_sites.edit_kind`);
+  - "+ py_expr";
+  - without comprehension sites;
+  - without statically flagged mutants;
+  - pooled group-level rates next to the equal-weight estimand;
+  - site first-attempt only.
+- *Population ladder:*
+  - confirmed (D3);
+  - all tasks, re-run filter + explicit P verdicts (a filter check that errored is no verdict: the group is then only in the next rung);
+  - all tasks without an equivalence filter.
+  - A conclusion is drawn only where these agree in direction; otherwise the result is reported as population-dependent.
+- *Selection check:* the W − operator gap on the analysis tasks, on all tasks, and on the tasks left out (in the historical data, tasks without a site had −0.101, against −0.201).
+- *Reading* (δ = 0.0575 = 25% of the corrected gap −0.230, in line with the 20% "conclusion changes" rule of 10.12):
+  - *practically equivalent:* the 90% CI lies inside ±δ;
+  - *materially different:* the 95% CI excludes 0 and the estimate lies outside ±δ;
+  - *inconclusive:* otherwise.
+
+#### 8. Precision, accepted outcomes and the site count
+- *Projection* (plan P1, from the stored historical RQ1 data):
+  - the per-task W − O difference has SD 0.334, with between-task variance 0.076 against within-task 0.035;
+  - whole-source has a median of 3 groups per task;
+  - so the 90% half-width of S2 − W is about 0.05–0.08 at 75 tasks and 0.03–0.05 at about 200, and the number of sites barely changes it.
+- *Accepted outcomes:* on the confirmed population, a *practically equivalent* reading is not expected. A difference must be about 0.08 for its CI to exclude 0. *Inconclusive* is an accepted, reported outcome. Equivalence is read only on the all-task population.
+- *Before the freeze,* a read-only freia computation over `witness/full` and the explicit P verdicts replaces the projection with the confirmed SD and n.
+- *Coverage rule for S* (yield only; no kill rate is looked at): the smallest S ∈ {6, 9, 12} such that, in the pilot, at least 90% of the development tasks with a site have ≥2 distinct ok S2 groups for every model.
+
+#### 9. Wording
+- S2 − W is reported as "the gap under procedure 2 against procedure 1". The procedures differ in:
+  - where the fault goes;
+  - which code can be touched;
+  - output form (a class vs a fragment);
+  - sampling structure (5 completions per request with 3 kept, vs 1 answer with 3 options);
+  - generation date and serving.
+- No sentence attributes a difference to location-based prompting alone. The only isolated contrast is S1 − S2.
+- Temperature is not a difference (model-card sampling in both). Fault hints occurred only for gemma on 5 of 375 tasks.
+
+#### 10. Gates and order
+1. *G3a* (laptop and freia):
+   - span and round-trip checks on all references;
+   - identical site lists under Python 3.11 and 3.12;
+   - planted scope violations caught;
+   - prompt hashes pinned;
+   - fake-model generation tests (success, format error, no answer, resume);
+   - analysis tested on fake data;
+   - architecture test;
+   - isolation diff check.
+2. *Adoption of this section by the author.*
+3. *Development pilot* (24 tasks; draws with S = 12; gemma first, then the two vLLM models).
+   - *G3b:*
+     - 0 scope violations among ok mutants (re-checked on the stored code);
+     - every unit has an answer or a recorded transport reason;
+     - complete funnel per model and arm;
+     - 30 seeded ok mutants checked by hand by the author (a single-site edit, as intended);
+     - joint-evaluation dry run: a P verdict or reason for every group, witness replays on the 5 supported development tasks, and two runs giving identical results;
+     - cost per model.
+4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S, prompt hashes, the confirmed SD and n, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
+
+#### 11. What may change after the pilot
+Only parsing and format (extraction, encoding, the runner), and the choice of S by §8. The prompts, kinds, draws, funnel, endpoints and δ are fixed now.

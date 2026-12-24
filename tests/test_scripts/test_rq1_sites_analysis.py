@@ -4,12 +4,14 @@ import json
 import sys
 from argparse import Namespace
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import analyze_rq1_sites as ar  # noqa: E402
 import evaluate_fault_populations as ef  # noqa: E402
+
+from meta_real_eval.benchmarks.base import SuiteResult  # noqa: E402
+from meta_real_eval.benchmarks.outcomes import TestOutcome  # noqa: E402
 
 WIT = {"outcome": "distinguished", "level": "api_visible", "domain": "valid", "replay": {"confirmed": True}}
 
@@ -105,6 +107,32 @@ def test_tasks_whose_reference_fails_p_are_left_out():
     assert res["populations"]["confirmed"]["primary"]["n_tasks"] == 28
 
 
+def test_reading_at_the_20_percent_margin_is_reported_next_to_the_main_one():
+    b = {"estimate": 0.05, "ci95": [0.01, 0.09], "ci90": [0.015, 0.085]}
+    assert ar.reading(b) == "inconclusive"                                   # |0.05| < 0.0575
+    assert ar.reading(b, ar.DELTA_20) == "materially different"              # |0.05| > 0.046
+    res = ar.analyse(*synthetic(), s=6)
+    assert res["delta_20pct"] == 0.046
+    assert res["populations"]["confirmed"]["primary"]["reading_20pct"] == "practically equivalent"
+    assert "reading at δ = 0.046" in ar.report_lines(res)[4]
+
+
+def test_kill_description_counts_universal_failures_and_exceptions():
+    evals, draft = synthetic(n=4)
+    for e in evals:
+        for g in e["groups"]:
+            if g["group_id"] == "s1a":
+                g["p"].update(fails_every_test=True, failure_types={"exception": 2})
+            elif g["group_id"] == "s1b":
+                g["p"].update(fails_every_test=False, failure_types={"assertion": 1})
+            elif g["p"].get("killed"):
+                g["p"].update(fails_every_test=False, failure_types={"assertion": 1})
+    kd = ar.analyse(evals, draft, s=6)["populations"]["confirmed"]["kill_description_on_analysis_tasks"]
+    assert kd["S1"]["killed"] == 8 and kd["S1"]["share_fails_every_test"] == 0.5 and kd["S1"]["share_some_exception"] == 0.5
+    assert kd["O"]["killed"] == 12 and kd["O"]["share_fails_every_test"] == 0.0 and kd["O"]["no_failure_types"] == 0
+    assert not any("crash" in k for v in kd.values() for k in v)
+
+
 def test_reading_rules():
     assert ar.reading({"estimate": 0.01, "ci95": [-0.03, 0.05], "ci90": [-0.02, 0.04]}) == "practically equivalent"
     assert ar.reading({"estimate": 0.12, "ci95": [0.05, 0.19], "ci90": [0.06, 0.18]}) == "materially different"
@@ -113,29 +141,50 @@ def test_reading_rules():
 
 
 class FakeBench:
+    """Returns the benchmark's real result types (``SuiteResult`` of ``TestOutcome``), so that the
+    script reads the same attributes as on freia. A test is ``outcome`` or ``(outcome, exc_type)``."""
+
     def __init__(self, runs):
         self.runs = list(runs)
 
     def run_suite(self, task, code, timeout_s):
-        kinds = self.runs.pop(0)
-        return SimpleNamespace(outcomes={f"t{i}": SimpleNamespace(kind=k) for i, k in enumerate(kinds)},
-                               passed_all=all(k in ef.PASS_KINDS for k in kinds) and bool(kinds), timed=("timeout" in kinds))
+        tests = [t if isinstance(t, tuple) else (t, None) for t in self.runs.pop(0)]
+        outcomes = {f"t{i}": TestOutcome(f"t{i}", o, exc_type=e) for i, (o, e) in enumerate(tests)}
+        passed = bool(tests) and all(o in ef.PASS_KINDS for o, _ in tests)
+        return SuiteResult(outcomes=outcomes, scores={"primary": None, "passed_all": 1.0 if passed else 0.0})
 
-    def suite_timed_out(self, res):
-        return all(o.kind == "timeout" for o in res.outcomes.values()) and bool(res.outcomes)
+
+AE, TE = "builtins.AssertionError", "builtins.TypeError"
 
 
 def test_p_verdict_rule():
-    v = ef.p_verdict(FakeBench([["ordinary_pass", "ordinary_fail"]]), None, "", 30)
+    v = ef.p_verdict(FakeBench([["ordinary_pass", ("ordinary_fail", AE)]]), None, "", 30)
     assert v["killed"] is True and not v["fails_every_test"] and v["n_failing"] == 1
+    assert v["failure_types"] == {"assertion": 1} and v["exception_types"] == [] and not v["reran"]
     v = ef.p_verdict(FakeBench([["error", "error"]]), None, "", 30)
-    assert v["killed"] is True and v["fails_every_test"]
+    assert v["killed"] is True and v["fails_every_test"] and v["failure_types"] == {"error": 2}
     v = ef.p_verdict(FakeBench([["timeout"], ["timeout"]]), None, "", 30)
     assert v["killed"] is None and v["missing_reason"] == "whole_suite_timeout" and v["reran"]
     v = ef.p_verdict(FakeBench([["timeout"], ["ordinary_pass"]]), None, "", 30)
     assert v["killed"] is False and v["reran"]
     v = ef.p_verdict(FakeBench([[]]), None, "", 30)
     assert v["killed"] is None and v["missing_reason"] == "no_p_tests"
+
+
+def test_p_verdict_single_timeout_is_a_kill_as_in_10_16():
+    """10.16: a test that times out counts as a kill; only a run where EVERY test timed out has no
+    verdict. (The benchmark's own suite_timed_out is true on any timeout, so it is not used.)"""
+    v = ef.p_verdict(FakeBench([["ordinary_pass", "timeout"]]), None, "", 30)
+    assert v["killed"] is True and v["timeout_involved"] and not v["reran"] and v["missing_reason"] is None
+
+
+def test_p_verdict_records_failure_types_not_a_crash_label():
+    v = ef.p_verdict(FakeBench([[("ordinary_fail", TE), ("ordinary_fail", AE), ("ordinary_fail", "_pytest.outcomes.Failed"),
+                                 "unexpected_pass", ("ordinary_fail", None)]]), None, "", 30)
+    assert v["fails_every_test"] and v["killed"]
+    assert v["failure_types"] == {"assertion": 2, "exception": 1, "unexpected_pass": 1, "unknown": 1}
+    assert v["exception_types"] == [TE]
+    assert not any("crash" in k for k in v)
 
 
 def test_compare_runs(tmp_path, capsys):

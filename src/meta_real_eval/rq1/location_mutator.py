@@ -2,15 +2,19 @@
 RQ1-S; protocol 10.19). Pure functions: no model call, no file access. The runner
 (``scripts/run_site_mutation.py``) sends the messages and stores the answers.
 
-**Arms** (on the same sites, so S1 − S2 isolates the instruction wording):
+**Arms.** Both arms run on the same sites, with the same system prompt (LLMorpheus's), the same
+code context, original fragment and three-option answer format, and the same generation
+settings. Only the instruction paragraph of the user message differs, so S1 − S2 compares the
+two instructions and nothing else:
 
-* ``S1``: LLMorpheus's own system prompt and its ``template-full`` text (Tip, Bell and
-  Schaefer, TSE 2025, Fig. 7), with the code shown as Python;
-* ``S2``: the same placeholder, code, original fragment and three-option answer format, but the
-  fault instruction of our whole-source mutator (``llm_mutator`` / ``realclasseval``: "exactly ONE
-  subtle semantic fault ... realistic ... NOT a trivial operator swap"). LLMorpheus's sentence
-  suggesting operator, constant, variable or call changes is dropped in S2, because it
-  contradicts that instruction.
+* ``S1``: LLMorpheus-style prompt replication, adapted to Python and the RQ1 model settings:
+  LLMorpheus's own system prompt and ``template-full`` text (Tip, Bell and Schaefer, TSE 2025,
+  Fig. 7), with Python code. It is an adaptation, not a reproduction (LLMorpheus is written for
+  JavaScript/TypeScript and its default is temperature 0);
+* ``S2``: the fault instruction of our whole-source mutator (``realclasseval``: "exactly ONE
+  subtle semantic fault ... realistic ... NOT a trivial operator swap ... MUST differ"), restated
+  for a placeholder. LLMorpheus's sentence suggesting operator, constant, variable or call
+  changes is left out, because it contradicts that instruction.
 
 The prompt texts are pinned by a test; changing a byte changes every cache key.
 
@@ -40,22 +44,13 @@ CONTEXT_HALF = 100
 MAX_OPTIONS = 3
 ARMS = ("S1", "S2")
 
-# LLMorpheus, Fig. 7(b) (SystemPrompt-MutationTestingExpert)
-S1_SYSTEM = (
+# LLMorpheus, Fig. 7(b) (SystemPrompt-MutationTestingExpert). The system prompt of BOTH arms
+# (10.19 §3, review of 2026-12-24): only the instruction paragraph of the user message differs.
+SYSTEM = (
     "You are an expert in mutation testing. Your job is to make small changes to a project's code in order to "
     "find weaknesses in its test suite. If none of the tests fail after you make a change, that indicates that "
     "the tests may not be as effective as the developers might have hoped, and provide them with a starting "
     "point for improving their test suite."
-)
-
-# our whole-source instruction (realclasseval._LLM_MUTATION_SYSTEM_PROMPT), restated for a placeholder
-S2_SYSTEM = (
-    "You are a Python mutation testing expert. "
-    "Given a correct Python class in which one code fragment has been replaced by PLACEHOLDER, introduce exactly "
-    "ONE subtle semantic fault by replacing the PLACEHOLDER. "
-    "The fault must be realistic (a mistake a developer might make), keep the code syntactically valid, and NOT "
-    "be a trivial operator swap. "
-    "The replacement MUST differ from the original fragment: returning it unchanged is a failed answer."
 )
 
 _OPTION = (
@@ -71,30 +66,38 @@ _FORMAT = (
     'Please conclude your response with "DONE."'
 )
 
-# LLMorpheus, Fig. 7(a) (template-full.hb)
-S1_USER = (
+# The user message is TASK + INSTRUCTIONS[arm] + END; TASK and END are byte-identical in both arms.
+# LLMorpheus, Fig. 7(a) (template-full.hb):
+TASK = (
     "Your task is to apply mutation testing to the following code:\n"
     "```\n{code}\n```\n"
     "\n"
-    "by replacing the PLACEHOLDER with a buggy code fragment that has different behavior than the original code "
-    "fragment, which was:\n"
-    "```\n{orig}\n```\n"
-    "Please consider changes such as using different operators, changing constants, referring to different "
-    "variables, object properties, functions, or methods.\n"
-    "\n" + _FORMAT
+    "by replacing the PLACEHOLDER with "
 )
+END = "\n" + _FORMAT
+INSTRUCTIONS = {
+    # LLMorpheus's instruction, with its sentence suggesting kinds of change
+    "S1": (
+        "a buggy code fragment that has different behavior than the original code fragment, which was:\n"
+        "```\n{orig}\n```\n"
+        "Please consider changes such as using different operators, changing constants, referring to different "
+        "variables, object properties, functions, or methods.\n"
+    ),
+    # our whole-source instruction (realclasseval._LLM_MUTATION_SYSTEM_PROMPT), every sentence restated for
+    # a placeholder except "Return the complete modified class ..." (the answer format is END). LLMorpheus's
+    # sentence suggesting operator changes is left out: it contradicts "NOT a trivial operator swap".
+    "S2": (
+        "a code fragment that introduces exactly ONE subtle semantic fault. The fault must be realistic (a mistake "
+        "a developer might make), keep the code syntactically valid, and NOT be a trivial operator swap. The "
+        "replacement MUST differ from the original code fragment: returning it unchanged is a failed answer. The "
+        "original code fragment was:\n"
+        "```\n{orig}\n```\n"
+    ),
+}
+S1_USER = TASK + INSTRUCTIONS["S1"] + END
+S2_USER = TASK + INSTRUCTIONS["S2"] + END
 
-S2_USER = (
-    "Your task is to apply mutation testing to the following code:\n"
-    "```\n{code}\n```\n"
-    "\n"
-    "by replacing the PLACEHOLDER with a code fragment that introduces exactly ONE subtle semantic fault (a "
-    "realistic mistake a developer might make, not a trivial operator swap). The original code fragment was:\n"
-    "```\n{orig}\n```\n"
-    "\n" + _FORMAT
-)
-
-PROMPTS = {"S1": (S1_SYSTEM, S1_USER), "S2": (S2_SYSTEM, S2_USER)}
+PROMPTS = {"S1": (SYSTEM, S1_USER), "S2": (SYSTEM, S2_USER)}
 
 # Safety list, kept minimal on purpose: the whole-source mutants had no such filter, so anything
 # beyond dynamic code execution, process control, blocking input and scope-changing syntax would
@@ -297,7 +300,7 @@ def flags_for_tree(tree: ast.Module, region: list[ast.AST]) -> dict:
     * ``unknown_self_attr``: ``self.x`` read where the class assigns or defines no ``x`` (only for
       classes without base classes other than ``object``, whose inherited attributes are known).
     The same function flags whole-source and operator mutants (on their edited nodes), so the
-    crash-kill sensitivity treats every source alike.
+    flag sensitivity treats every source alike.
     """
     return _flags(tree, region)
 

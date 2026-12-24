@@ -6,8 +6,9 @@ import ast
 
 from meta_real_eval.rq1.mutation_sites import (
     KINDS, LLMORPHEUS_KINDS, Site, check_spans, coverage, draw_sites, edit_kind, edit_spans, edited_nodes,
-    enumerate_sites, operator_point_spans, splice,
+    enumerate_sites, node_at, operator_point_spans, splice,
 )
+from meta_real_eval.rq1 import location_mutator as lm
 from meta_real_eval.stage0.corpus_builder import generate_mutants
 
 SRC = '''import math
@@ -166,3 +167,111 @@ def test_coverage_counts_reachable_code():
     assert c["statements"] > 0 and c["operator_points"] > 0
     assert c["llmorpheus"]["statements_covered"] < c["with_py_expr"]["statements_covered"] <= c["statements"]
     assert c["llmorpheus"]["operator_points_covered"] <= c["with_py_expr"]["operator_points_covered"] <= c["operator_points"]
+
+
+# ---------------------------------------------------------------------------
+# nested and overlapping sites (review of 2026-12-24, point 6)
+# ---------------------------------------------------------------------------
+
+NEST = '''class Calc:
+    def run(self, value, limit, xs):
+        result = calculate(value + 1, limit)
+        self.out(g(value), key=h())
+        calculate()
+        total = sum(x for x in xs)
+        both = f(value, (y for y in xs))
+        two = calculate(value,
+                        limit)
+        for k, v in pairs(xs):
+            self.n += v
+        if check(value, limit):
+            return calculate(value + 1, limit)
+        return total
+'''
+
+SENTINEL = {"all_args": "zz, yy", "keyword": "key=zz", "for_header": "zz in yy"}
+
+
+def calc_scope(tree):
+    return [m for m in tree.body[0].body if isinstance(m, ast.FunctionDef)]
+
+
+def nest_sites():
+    return enumerate_sites(NEST, calc_scope)
+
+
+def originals(sites, line):
+    return sorted((s.subkind, s.original) for s in sites if s.line == line)
+
+
+def test_nested_and_overlapping_sites_are_listed_once_each():
+    sites = nest_sites()
+    assert not check_spans(NEST, sites)
+    assert originals(sites, 3) == sorted([
+        ("callee", "calculate"), ("arg", "value + 1"), ("arg", "limit"), ("all_args", "value + 1, limit"),
+        ("assign_value", "calculate(value + 1, limit)")])
+    assert originals(sites, 4) == sorted([                 # outer and inner calls, and h()'s empty gap
+        ("callee", "self.out"), ("arg", "g(value)"), ("keyword", "key=h()"), ("all_args", "g(value), key=h()"),
+        ("callee", "g"), ("arg", "value"), ("callee", "h"), ("all_args", "")])
+    assert originals(sites, 5) == sorted([("callee", "calculate"), ("all_args", "")])
+    # a bare generator argument shares the call's parentheses: not an argument site; its iterator is
+    assert originals(sites, 6) == sorted([("callee", "sum"), ("comp_iter", "xs"),
+                                          ("assign_value", "sum(x for x in xs)")])
+    # a parenthesised generator argument lies inside the call's parentheses: an argument site
+    assert ("arg", "(y for y in xs)") in originals(sites, 7)
+    assert ("all_args", "value, (y for y in xs)") in originals(sites, 7)
+    # a call over two physical lines gives no site at all (10.19 §1), nor does its statement
+    assert originals(sites, 8) == [] and originals(sites, 9) == []
+    assert len({s.site_id for s in sites}) == len(sites)
+    gaps = [s for s in sites if s.original == ""]
+    assert len(gaps) == 2 and all(s.start == s.end and NEST.encode()[s.start:s.start + 1] == b")" for s in gaps)
+
+
+def test_every_site_replaced_alone_leaves_every_other_location_intact():
+    """Each site, replaced on its own: the module parses, the scope check accepts it, every edited
+    node lies inside the site's anchor, and every site that does not overlap it is still found, with
+    the same text, at its shifted position."""
+    sites = nest_sites()
+    ref = ast.parse(NEST)
+    ref_bytes = NEST.encode()
+    for s in sites:
+        repl = "zz" if s.original == "" else SENTINEL.get(s.subkind, "zz")
+        code = splice(NEST, s, repl)
+        tree = ast.parse(code)
+        assert lm.scope_ok(ref, tree, s), s.site_id
+        anchor = node_at(ref, s.anchor)
+        a_lo = _offset(NEST, anchor.lineno, anchor.col_offset)
+        a_hi = _offset(NEST, anchor.end_lineno, anchor.end_col_offset)
+        for lo, hi in edit_spans(NEST, code):
+            assert a_lo <= lo and hi <= a_hi, (s.site_id, lo, hi)
+        shift = len(repl.encode()) - (s.end - s.start)
+        after = {(o.subkind, o.original, o.start, o.end) for o in enumerate_sites(code, calc_scope)}
+        for o in sites:
+            if o.end <= s.start and not (s.start == s.end == o.end):
+                assert (o.subkind, o.original, o.start, o.end) in after, (s.site_id, o.site_id)
+            elif o.start >= s.end and not (s.start == s.end == o.start):
+                assert (o.subkind, o.original, o.start + shift, o.end + shift) in after, (s.site_id, o.site_id)
+        assert code.encode()[:s.start] == ref_bytes[:s.start]
+        assert code.encode()[s.start + len(repl.encode()):] == ref_bytes[s.end:]
+
+
+def _offset(src, line, col):
+    data = src.encode()
+    starts = [0] + [i + 1 for i, b in enumerate(data) if b == 0x0A]
+    return starts[line - 1] + col
+
+
+def test_answers_that_spill_into_a_neighbouring_site_are_rejected():
+    sites = {(s.line, s.subkind, s.original): s for s in nest_sites()}
+    inner = sites[(4, "arg", "value")]                     # inside g(...), inside self.out(...)
+    assert lm.validate(NEST, inner, "value + 1")["status"] == "ok"
+    assert lm.validate(NEST, inner, "value), (zz")["status"] == "scope"       # parses, but self.out gains an argument
+    gap = sites[(4, "all_args", "")]                       # h()'s empty gap
+    assert lm.validate(NEST, gap, "value")["status"] == "ok"
+    assert lm.validate(NEST, gap, "), zz=(1")["status"] in ("scope", "syntax")
+    outer_arg = sites[(4, "arg", "g(value)")]
+    assert lm.validate(NEST, outer_arg, "g(value), zz")["status"] == "scope"
+    callee = sites[(5, "callee", "calculate")]
+    assert lm.validate(NEST, callee, "calculate(1)")["status"] == "ok"        # a call is a valid callee: calculate(1)()
+    hdr = sites[(10, "for_header", "k, v in pairs(xs)")]
+    assert lm.validate(NEST, hdr, "k, v in pairs(xs[1:])")["status"] == "ok"

@@ -1,7 +1,9 @@
 """Feature 1 (protocol 10.19 §8): precision input for RQ1-S from the stored RQ1 witness run, read-only.
 
     python scripts/f1_precision_input.py --witness results_tier2_ext/witness/full \
-        --p-verdicts results_tier2_ext/coupling/full_v2 --out results_tier2_ext/sites/precision
+        --p-verdicts results_tier2_ext/coupling/full_v2 --out results_tier2_ext/sites/precision \
+        [--draft results_tier2_ext/sites/draft_eval_freia_py311.json] \
+        [--site-yield 0.8 0.7 0.75 --confirm-share 0.6 --s 12]      # after the pilot (10.19 §8)
 
 For each RQ1 robustness population (with the explicit P verdicts of 10.16), the per-task
 whole-source − operator differences: number of paired tasks, their SD, the mean within-task
@@ -10,6 +12,18 @@ the S2 − W contrast for S2 groups per task g ∈ {6, 12, 24} and between-task 
 c ∈ {0.5, 1, 1.5} × that of W − O, and says whether a half-width ≤ δ is reachable. No outcome of
 Feature 1 enters: only the stored RQ1 data. The analysis functions are imported from
 ``analyze_rq1_witness.py``, which is not changed.
+
+``--draft`` (a site draft of the evaluation tasks): every population is also restricted to the
+tasks with at least one LLMorpheus-kind site, the only tasks on which S2 − W can exist (review of
+2026-12-24). Reported: the counts, the decomposition and projection on that set, the paired tasks
+without a site and their W − O mean (a preview of the selection check), and the largest |estimate|
+that could still read as practically equivalent (δ − half-width).
+
+``--site-yield`` (after the pilot; one value per model: the share of S2 units with an ok option)
+and ``--confirm-share`` (the share of S2 groups confirmed on the supported development tasks):
+the expected number of primary tasks, Σ_t [1 − Π_m (1 − q_m · c)^k_t] over the paired tasks with a
+site (k_t = min(S, primary sites of t)), and the half-width at that number. Yield and
+confirmation only; no kill outcome.
 """
 
 from __future__ import annotations
@@ -20,9 +34,12 @@ import math
 import statistics as st
 import sys
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analyze_rq1_witness as arw  # noqa: E402
+
+LLMORPHEUS = ("cond", "loop", "loop_comp", "cond_comp", "call")
 
 DELTA = 0.0575            # 25% of the corrected primary gap -0.230 (10.16, 10.19 §7)
 Z90 = 1.6448536269514722
@@ -78,16 +95,59 @@ def project(d: dict, n: int) -> dict:
     return out
 
 
-def analyse(results: list[dict], p_verdicts: dict) -> dict:
+def with_projection(d: dict, n: Optional[int] = None) -> dict:
+    """``d`` plus the projected half-widths at n tasks (default: its own paired tasks)."""
+    n = d["paired_tasks"] if n is None else n
+    if d.get("paired_tasks", 0) < 2 or n < 2:
+        return d
+    proj = project(d, n)
+    d["projected_half_width_90"] = proj
+    d["delta_reachable_at_c1"] = {g: proj[f"c1.0_g{g}"] <= DELTA for g in GROUPS}
+    d["detectable_95_at_c1_g12"] = round(proj["c1.0_g12"] / Z90 * 1.959964, 4)
+    d["max_abs_estimate_for_equivalence_c1_g12"] = round(max(DELTA - proj["c1.0_g12"], 0.0), 4)
+    return d
+
+
+def site_tasks(draft: dict) -> dict[str, int]:
+    """{task: number of primary-draw sites} for the tasks with at least one LLMorpheus-kind site."""
+    out = {}
+    for t, r in draft["tasks"].items():
+        if any(x["kind"] in LLMORPHEUS for x in r["sites"]):
+            out[t] = len(r["draws"]["primary"])
+    return out
+
+
+def expected_tasks(k: list[int], site_yield: list[float], confirm: float) -> float:
+    """Expected number of tasks with at least one confirmed S2 group (independent units)."""
+    total = 0.0
+    for kt in k:
+        miss = 1.0
+        for q in site_yield:
+            miss *= (1.0 - q * confirm) ** kt
+        total += 1.0 - miss
+    return total
+
+
+def analyse(results: list[dict], p_verdicts: dict, draft: Optional[dict] = None, site_yield=None,
+            confirm: float = 1.0, s: int = 12) -> dict:
     res = {"delta": DELTA, "populations": {}}
+    sites = site_tasks(draft) if draft is not None else None
+    if sites is not None:
+        res["draft_tasks"], res["draft_tasks_with_site"] = len(draft["tasks"]), len(sites)
+        res["witness_tasks_with_site"] = sum(r["task"] in sites for r in results)
     for name, member in arw.POPULATIONS.items():
         per = per_task_rates(results, member, lambda t, g: arw.stored_or_p(t, g, p_verdicts))
-        d = decompose(per)
-        if d["paired_tasks"] >= 2:
-            proj = project(d, d["paired_tasks"])
-            d["projected_half_width_90"] = proj
-            d["delta_reachable_at_c1"] = {g: proj[f"c1.0_g{g}"] <= DELTA for g in GROUPS}
-            d["detectable_95_at_c1_g12"] = round(proj["c1.0_g12"] / Z90 * 1.959964, 4)
+        d = with_projection(decompose(per))
+        if sites is not None:
+            ws = with_projection(decompose({t: v for t, v in per.items() if t in sites}))
+            ns = decompose({t: v for t, v in per.items() if t not in sites})
+            d["with_site"] = ws
+            d["without_site"] = {k: ns.get(k) for k in ("paired_tasks", "mean_w_minus_o")}
+            if site_yield and ws.get("paired_tasks", 0) >= 2:
+                paired = [t for t, v in per.items() if t in sites and v.get("llm_whole") and v.get("operator")]
+                n_exp = expected_tasks([min(s, sites[t]) for t in paired], site_yield, confirm)
+                d["expected_primary"] = with_projection(dict(ws), max(int(n_exp), 2)) | {
+                    "expected_tasks": round(n_exp, 1), "s": s, "site_yield": site_yield, "confirm_share": confirm}
         res["populations"][name] = d
     return res
 
@@ -97,21 +157,46 @@ def main(argv=None) -> int:
     ap.add_argument("--witness", type=Path, required=True)
     ap.add_argument("--p-verdicts", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--draft", type=Path, help="site draft of the evaluation tasks (restricts to tasks with a site)")
+    ap.add_argument("--site-yield", type=float, nargs="+", help="after the pilot: per model, share of S2 units with an ok option")
+    ap.add_argument("--confirm-share", type=float, default=1.0, help="after the pilot: share of S2 groups confirmed")
+    ap.add_argument("--s", type=int, default=12, help="sites per task for the expected-task projection")
     args = ap.parse_args(argv)
+    if args.site_yield and not args.draft:
+        raise SystemExit("ERROR: --site-yield needs --draft")
     results = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.witness.glob("*/witness.json"))]
     if not results:
         raise SystemExit(f"ERROR: no */witness.json under {args.witness}")
     p_verdicts, info = arw.load_p_verdicts(args.p_verdicts)
-    res = analyse(results, p_verdicts)
+    draft = json.loads(args.draft.read_text(encoding="utf-8")) if args.draft else None
+    res = analyse(results, p_verdicts, draft, args.site_yield, args.confirm_share, args.s)
     res.update(witness=args.witness.as_posix(), p_verdicts=info, tasks=len(results),
                authoritative=all(r.get("gated") for r in results))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "precision_input.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    if draft is not None:
+        print(f"draft: {res['draft_tasks']} tasks, {res['draft_tasks_with_site']} with an LLMorpheus-kind site; "
+              f"witness tasks with a site: {res['witness_tasks_with_site']} of {len(results)}")
+
+    def line(label, d):
+        if "sd" not in d:
+            return f"{label}: n={d.get('paired_tasks')}"
+        return (f"{label}: n={d['paired_tasks']} SD={d['sd']:.3f} between={d['var_between']:.4f} "
+                f"within={d['var_within']:.4f} hw90(c=1,g=12)={d['projected_half_width_90']['c1.0_g12']:.3f} "
+                f"max|est| for equivalence={d['max_abs_estimate_for_equivalence_c1_g12']:.3f} "
+                f"reachable={d['delta_reachable_at_c1']}")
+
     for name, d in res["populations"].items():
-        if "sd" in d:
-            print(f"{name}: n={d['paired_tasks']} SD={d['sd']:.3f} between={d['var_between']:.4f} "
-                  f"within={d['var_within']:.4f} hw90(c=1,g=12)={d['projected_half_width_90']['c1.0_g12']:.3f} "
-                  f"reachable={d['delta_reachable_at_c1']}")
+        print(line(name, d))
+        if "with_site" in d:
+            print("  " + line("with a site", d["with_site"]))
+            ns = d["without_site"]
+            m = ns.get("mean_w_minus_o")
+            print(f"  without a site: n={ns.get('paired_tasks')} mean W-O={'n/a' if m is None else f'{m:.3f}'}")
+        if "expected_primary" in d:
+            e = d["expected_primary"]
+            print(f"  expected after the pilot: {e['expected_tasks']} tasks at S={e['s']}, "
+                  f"hw90(c=1,g=12)={e['projected_half_width_90']['c1.0_g12']:.3f}")
     return 0
 
 

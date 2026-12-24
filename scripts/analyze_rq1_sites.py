@@ -17,7 +17,11 @@ needs a P verdict; a group without one is counted per population and left out.
   without flagged groups; site first-attempt; pooled group-level rates.
 * Selection check: W − O on the analysis tasks, on all tasks with W and O, and on those left out.
 * Enriched draw, separately: site groups at enriched sites vs operator groups edited inside them.
-* Reading: practically equivalent / materially different / inconclusive (δ = 0.0575).
+* Reading: practically equivalent / materially different / inconclusive (δ = 0.0575, a quarter of
+  the corrected gap −0.230); the reading under 0.046 (20%) is printed next to it.
+* Description of kills (never a filter): per source, the share of killed groups that fail every
+  P test (the universal-test-failure proxy, not a crash measure) and the share in which some
+  failing test ended with an exception other than an assertion failure.
 
 Wording (10.19 §9): S2 − W compares two generation *procedures*; only S1 − S2 isolates a factor.
 """
@@ -39,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from meta_real_eval.analysis.statistics import holm  # noqa: E402
 
 SEED, N_BOOT, DELTA = 20261224, 2000, 0.0575
+DELTA_20 = 0.046          # 20% of -0.230: the reading under this margin is printed next to the main one (10.19 §7)
 EQUIV = ("no_divergence", "no_testable_inputs", "ast_identical")
 LLMORPHEUS = ("cond", "loop", "loop_comp", "cond_comp", "call")
 COMP = ("loop_comp", "cond_comp")
@@ -184,6 +189,7 @@ def contrast(per: dict, x: str, y: str, need: tuple = ()) -> dict:
              groups_x=sum(len(per[t][x]) for t in tasks), groups_y=sum(len(per[t][y]) for t in tasks),
              zero_tasks=sum(v == 0 for v in d.values()), tasks=sorted(tasks))
     b["reading"] = reading(b)
+    b["reading_20pct"] = reading(b, DELTA_20)
     return b
 
 
@@ -197,6 +203,7 @@ def paired_by_site(sites: dict) -> dict:
     b.update(contrast="S1 - S2 (paired by site)",
              sites=sum(1 for ss in sites.values() for a in ss.values() if a.get("S1") and a.get("S2")))
     b["reading"] = reading(b)
+    b["reading_20pct"] = reading(b, DELTA_20)
     return b
 
 
@@ -206,7 +213,29 @@ def pooled(per: dict, tasks: list[str], src: str) -> Optional[float]:
 
 
 def _short(c: dict) -> dict:
-    return {k: c.get(k) for k in ("contrast", "estimate", "ci95", "ci90", "p_text", "n_tasks", "reading")}
+    return {k: c.get(k) for k in ("contrast", "estimate", "ci95", "ci90", "p_text", "n_tasks", "reading", "reading_20pct")}
+
+
+def kill_description(evals, pop, spec: "Spec", tasks: list[str]) -> dict:
+    """Per source, over the killed groups on ``tasks`` (pooled, descriptive): how many fail every P test
+    (the universal-test-failure proxy) and how many have a failing test that ended with an exception
+    other than an assertion failure (fresh run, ``failure_types``). Neither is a crash rate."""
+    want, out = set(tasks), {}
+    for t in evals:
+        if t["task"] not in want:
+            continue
+        for g in t["groups"]:
+            p = g.get("p") or {}
+            if p.get("killed") is not True or not pop(g, t):
+                continue
+            for s in spec.sources(t["task"], g):
+                c = out.setdefault(s, Counter())
+                c["killed"] += 1
+                c["fails_every_test"] += bool(p.get("fails_every_test"))
+                c["some_exception"] += bool((p.get("failure_types") or {}).get("exception"))
+                c["no_failure_types"] += "failure_types" not in p
+    return {s: {**dict(c), "share_fails_every_test": c["fails_every_test"] / c["killed"],
+                "share_some_exception": c["some_exception"] / c["killed"]} for s, c in sorted(out.items())}
 
 
 def analyse_population(evals, pop, draws, site_kind, s) -> dict:
@@ -237,6 +266,7 @@ def analyse_population(evals, pop, draws, site_kind, s) -> dict:
         "selection_check": {"analysis_tasks": _short(reference), "all_tasks_with_W_and_O": _short(all_wo),
                             "left_out_tasks": _short(contrast(left, "W", "O"))},
         "pooled_rates_on_analysis_tasks": {s_: pooled(per, tasks, s_) for s_ in ("O", "W", "S1", "S2")},
+        "kill_description_on_analysis_tasks": kill_description(evals, pop, main, tasks),
         "sensitivities": sens, "enriched": enr,
     }
 
@@ -269,7 +299,7 @@ def analyse(evals: list[dict], draft: dict, s: int) -> dict:
     site_kind = {(t, d["site_id"]): d["kind"] for t, r in draft["tasks"].items() for d in r["sites"]}
     for e in evals:                                         # site spans for the enriched within-site comparison
         e["_sites"] = draft["tasks"].get(e["task"], {}).get("sites", [])
-    res = {"delta": DELTA, "s": s, "tasks": len(evals), "tasks_excluded_reference_fails_p": excluded, "populations": {}}
+    res = {"delta": DELTA, "delta_20pct": DELTA_20, "s": s, "tasks": len(evals), "tasks_excluded_reference_fails_p": excluded, "populations": {}}
     for name, pop in POPULATIONS.items():
         res["populations"][name] = analyse_population(evals, pop, draws, site_kind, s)
     signs = {n: (np.sign(p["primary"]["estimate"]) if p["primary"]["estimate"] is not None else None)
@@ -284,15 +314,16 @@ def analyse(evals: list[dict], draft: dict, s: int) -> dict:
 
 def report_lines(res: dict) -> list[str]:
     L = [f"# RQ1-S (Feature 1): S = {res['s']}, δ = {res['delta']}, {res['tasks']} tasks", "",
-         "S2 − W compares two generation procedures; only S1 − S2 isolates a factor (the instruction wording).", "",
-         "| population | contrast | estimate | 95% CI | 90% CI | p | tasks | reading |", "|---|---|---|---|---|---|---|---|"]
+         "S2 − W compares two generation procedures; only S1 − S2 isolates a factor (the instruction paragraph; system prompt, context, format and settings are the same).", "",
+         f"| population | contrast | estimate | 95% CI | 90% CI | p | tasks | reading | reading at δ = {res['delta_20pct']} |",
+         "|---|---|---|---|---|---|---|---|---|"]
     f = lambda x: "n/a" if x is None else f"{x:.3f}"  # noqa: E731
     ci = lambda c: "n/a" if not c else f"[{c[0]:.3f}, {c[1]:.3f}]"  # noqa: E731
     for name, p in res["populations"].items():
         rows = [p["primary"]] + list(p["secondary"].values()) + [p["reference_W-O_same_tasks"]]
         for c in rows:
             L.append(f"| {name} | {c['contrast']} | {f(c['estimate'])} | {ci(c['ci95'])} | {ci(c['ci90'])} | "
-                     f"{c.get('p_text', 'n/a')} | {c['n_tasks']} | {c.get('reading') or ''} |")
+                     f"{c.get('p_text', 'n/a')} | {c['n_tasks']} | {c.get('reading') or ''} | {c.get('reading_20pct') or ''} |")
     L += ["", f"Ladder: {res['ladder']['agreement']} {res['ladder']['signs']}"]
     return L
 

@@ -27,10 +27,15 @@ stratum and never pooled with the LLMorpheus kinds.
 
 **Eligibility.** A site lies inside the body of a scoped function; it is not part of a nested
 function's decorators, arguments or annotations; it is not inside an f-string (the positions
-of f-string parts differ between Python 3.11 and 3.12); and it spans one line, as
-LLMorpheus's default ``maxLinesInPlaceHolder = 1``. As in LLMorpheus, a call is considered at
-all only if its end line minus its start line is at most 1. (The RealClassEval references have
-no multi-line call, so neither rule removes a site there; protocol 10.19, P2.)
+of f-string parts differ between Python 3.11 and 3.12); and it lies on one physical line
+(start line == end line). A call contributes sites only if the whole call lies on one physical
+line. (LLMorpheus's own default, ``maxLinesInPlaceHolder = 1``, also admits a call over two lines;
+the stricter rule is simpler to state. The RealClassEval references are stored one statement per
+line, and none of their 4,060 in-scope calls spans two lines, so neither version removes a site
+there; protocol 10.19 §1.) An argument, keyword or ``all_args`` site must lie strictly inside its
+call's parentheses: a bare generator argument (``sum(x for x in xs)``), whose AST span includes
+the call's own parentheses, is therefore not an argument site (its iterator and filters still
+are).
 
 **Spans** are UTF-8 byte offsets into the source (``ast`` column offsets are byte offsets),
 so a replacement is spliced in byte for byte and every other byte of the module stays
@@ -63,7 +68,6 @@ _SUBKIND_ORDER = {s: i for i, s in enumerate((
     "if_test", "while_test", "match_subject", "for_header", "for_target", "for_iter", "comp_iter", "comp_if",
     "callee", "all_args", "arg", "keyword", "return_value", "assign_value", "augassign_value", "annassign_value"))}
 SEED_TAG = "f1-sites"
-MAX_CALL_LINE_SPAN = 1      # LLMorpheus: a call is considered only if end line - start line <= 1
 _NESTED_DEF_SKIP = ("decorator_list", "args", "returns", "type_params")
 
 Scope = Callable[[ast.Module], list]
@@ -227,20 +231,32 @@ def enumerate_sites(source: str, scope: Scope, *, include_extension: bool = True
             elif isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name) and node.func.id == "super":
                     continue
-                if node.end_lineno - node.lineno > MAX_CALL_LINE_SPAN:    # LLMorpheus: maxLinesInPlaceHolder
+                if node.end_lineno != node.lineno:                     # one physical line (10.19 §1)
                     continue
                 args_dump = ast.dump(ast.Tuple(elts=list(node.args) + list(node.keywords), ctx=ast.Load()))
                 add("call", "callee", method, node.func, node.func, node.func, call_args=args_dump)
+                inside = _paren_interior(data, starts, node)
+                if inside is None:
+                    continue
+                lo, hi = inside
+
+                def within(n_lo, n_hi):
+                    a, b = node_span(starts, n_lo)[0], node_span(starts, n_hi)[1]
+                    return lo <= a and b <= hi
+
                 for a in node.args:
-                    add("call", "arg", method, a, a, a)
+                    if within(a, a):
+                        add("call", "arg", method, a, a, a)
                 for k in node.keywords:
-                    add("call", "keyword", method, k, k, k)
+                    if within(k, k):
+                        add("call", "keyword", method, k, k, k)
                 every = list(node.args) + list(node.keywords)
                 if len(every) >= 2:
                     first = min(every, key=lambda n: (n.lineno, n.col_offset))
                     last = max(every, key=lambda n: (n.end_lineno, n.end_col_offset))
-                    add("call", "all_args", method, first, last, node, mask=("args", "keywords"))
-                elif not every and node.lineno == node.end_lineno:
+                    if within(first, last):
+                        add("call", "all_args", method, first, last, node, mask=("args", "keywords"))
+                elif not every:
                     gap = _empty_gap(data, starts, node)
                     if gap is not None:
                         _put("call", "all_args", method, gap[0], gap[1], node.lineno, node, ("args", "keywords"))
@@ -250,6 +266,18 @@ def enumerate_sites(source: str, scope: Scope, *, include_extension: bool = True
                            ast.AnnAssign: "annassign_value"}[type(node)]
                     add("py_expr", sub, method, node.value, node.value, node.value)
     return sorted(sites.values(), key=lambda s: (s.start, s.end, _KIND_ORDER[s.kind], _SUBKIND_ORDER[s.subkind]))
+
+
+def _paren_interior(data: bytes, starts: list[int], call: ast.Call) -> Optional[tuple[int, int]]:
+    """Byte span strictly between the call's own ``(`` (the first one after the callee) and its
+    final ``)``; None if the call text does not have that shape."""
+    a, b = node_span(starts, call)
+    i = node_span(starts, call.func)[1]
+    while i < b and data[i:i + 1] in (b" ", b"\t"):
+        i += 1
+    if data[i:i + 1] != b"(" or data[b - 1:b] != b")":
+        return None
+    return i + 1, b - 1
 
 
 def _empty_gap(data: bytes, starts: list[int], call: ast.Call) -> Optional[tuple[int, int]]:

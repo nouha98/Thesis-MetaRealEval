@@ -13,9 +13,12 @@ read-only) and the site records are grouped together (``fault_groups.build_group
 group, on one representative program:
 
 * a P verdict, whatever the equivalence verdict (10.16): killed = P does not pass (RQ1's
-  rule); a whole-suite timeout is re-run once and, if it stays, recorded as missing with its
-  reason, never as a kill; an empty run is missing ("no_p_tests"); "fails every test" is
-  recorded (the crash-fault proxy, as in RQ5);
+  rule, under which a single timed-out test is a kill); a run in which every test timed out is
+  re-run once and, if it stays so, recorded as missing with its reason, never as a kill; an
+  empty run is missing ("no_p_tests"). For the description of kills (never a filter): "fails
+  every test" (the universal-test-failure proxy; it is not a crash measure) and, because P is
+  run afresh here, the failure type of each failing test (assertion, other exception, timeout,
+  error) with the exception types;
 * the historical equivalence filter (``check_equivalence_generic``), reported only;
 * on tasks with a reviewed, supported contract: the witness search with the G2 settings, on a
   pool generated without Hypothesis's local constants (9.10), whose sha256 is stored;
@@ -34,7 +37,7 @@ import json
 import sys
 import time
 import traceback
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -47,6 +50,7 @@ from meta_real_eval.rq1 import location_mutator as lm  # noqa: E402
 from meta_real_eval.rq1.mutation_sites import Site, edit_kind, edit_spans, edited_nodes  # noqa: E402
 
 PASS_KINDS = ("ordinary_pass", "expected_exception")
+ASSERTION_EXC = ("builtins.AssertionError", "_pytest.outcomes.Failed")   # sandbox: module.qualname
 COMPARE_KEYS = ("p", "equivalence", "witness_key", "flags", "edit_kind")
 
 
@@ -54,20 +58,43 @@ COMPARE_KEYS = ("p", "equivalence", "witness_key", "flags", "edit_kind")
 # per group (worker side)
 # ---------------------------------------------------------------------------
 
+def failure_type(o) -> str:
+    """How one failing test failed, from the fresh run (``outcomes.TestOutcome``): ``assertion``
+    (an AssertionError, or a pytest failure such as "DID NOT RAISE"), ``unexpected_pass`` (the
+    exception the reference raises did not happen), ``exception`` (another exception escaped),
+    ``timeout``, ``error`` (collection or setup), or ``unknown``."""
+    if o.outcome == "ordinary_fail":
+        if o.exc_type in ASSERTION_EXC:
+            return "assertion"
+        return "exception" if o.exc_type else "unknown"
+    return o.outcome if o.outcome in ("unexpected_pass", "timeout", "error") else "unknown"
+
+
+def _whole_suite_timeout(res) -> bool:
+    """Every P test timed out (10.16: machine load, not a verdict). A single timeout is a kill."""
+    return bool(res.outcomes) and all(o.outcome == "timeout" for o in res.outcomes.values())
+
+
 def p_verdict(bench, task, code: str, timeout_s: float) -> dict:
+    """The RQ1 kill rule of 10.16: killed = P does not pass. A run in which every test timed out is
+    re-run once alone and, if it stays so, has no verdict; an empty run has none either. Recorded
+    for the description of kills (never a filter): ``fails_every_test`` (the universal-test-failure
+    proxy) and the failure type of each failing test."""
     res = bench.run_suite(task, code, timeout_s)
     reran = False
-    if bench.suite_timed_out(res):
+    if _whole_suite_timeout(res):
         res, reran = bench.run_suite(task, code, timeout_s), True
-        if bench.suite_timed_out(res):
+        if _whole_suite_timeout(res):
             return {"killed": None, "missing_reason": "whole_suite_timeout", "reran": True}
-    kinds = [o.kind for o in res.outcomes.values()]
-    if not kinds:
+    outs = list(res.outcomes.values())
+    if not outs:
         return {"killed": None, "missing_reason": "no_p_tests", "reran": reran}
-    failing = [k for k in kinds if k not in PASS_KINDS]
-    return {"killed": not res.passed_all, "missing_reason": None, "reran": reran, "n_tests": len(kinds),
-            "n_failing": len(failing), "fails_every_test": len(failing) == len(kinds),
-            "timeout_involved": "timeout" in failing}
+    failing = [o for o in outs if o.outcome not in PASS_KINDS]
+    types = Counter(failure_type(o) for o in failing)
+    return {"killed": not res.passed_all, "missing_reason": None, "reran": reran, "n_tests": len(outs),
+            "n_failing": len(failing), "fails_every_test": len(failing) == len(outs),
+            "timeout_involved": types["timeout"] > 0, "failure_types": dict(sorted(types.items())),
+            "exception_types": sorted({o.exc_type for o in failing if failure_type(o) == "exception"})}
 
 
 def _worker_init():

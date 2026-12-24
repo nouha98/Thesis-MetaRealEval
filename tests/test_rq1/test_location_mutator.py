@@ -13,7 +13,7 @@ from .test_mutation_sites import SRC, box_scope
 # here must be a dated protocol amendment.
 PINNED = {
     "S1": "f560989c4ffc4489e27162759b0467330f15dfab237fb862118ae26ef4b65885",
-    "S2": "322409aba109298ece0da994051393fee84bccd1b9122469edca216eae85a5aa",
+    "S2": "35071f72f4e6a789e559a2fe8312093d9f0e1a45ae7a5ae94cc14515fae5e606",   # shared system prompt (review 2026-12-24)
 }
 
 
@@ -29,11 +29,15 @@ def test_prompt_hashes_are_pinned():
 
 
 def test_arms_differ_only_in_the_instruction():
-    s1 = lm.messages(SRC, site("while_test"), "S1")
-    s2 = lm.messages(SRC, site("while_test"), "S2")
-    assert s1[0]["content"] == lm.S1_SYSTEM and s2[0]["content"] == lm.S2_SYSTEM
-    for m in (s1, s2):
+    """S1 − S2 is an instruction contrast: same system prompt, same text before and after the
+    instruction paragraph, byte for byte (10.19 §3)."""
+    w = site("while_test")
+    s1, s2 = lm.messages(SRC, w, "S1"), lm.messages(SRC, w, "S2")
+    assert s1[0] == s2[0] == {"role": "system", "content": lm.SYSTEM}
+    head = lm.TASK.format(code=lm.code_with_placeholder(SRC, w))
+    for arm, m in (("S1", s1), ("S2", s2)):
         u = m[1]["content"]
+        assert u == head + lm.INSTRUCTIONS[arm].format(orig=w.original) + lm.END
         assert u.count(lm.PLACEHOLDER) == 1
         assert "```\ns > 100\n```" in u
         assert u.endswith('Please conclude your response with "DONE."')
@@ -41,6 +45,7 @@ def test_arms_differ_only_in_the_instruction():
     assert "Please consider changes such as" in s1[1]["content"]
     assert "Please consider changes such as" not in s2[1]["content"]
     assert "trivial operator swap" in s2[1]["content"] and "trivial operator swap" not in s1[1]["content"]
+    assert set(lm.PROMPTS) == set(lm.ARMS) and len({lm.PROMPTS[a][0] for a in lm.ARMS}) == 1
 
 
 def test_long_module_is_cut_around_the_placeholder():

@@ -2349,7 +2349,7 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 
 ### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; DRAFT, to be adopted by the author before any model call)
 
-*Status:* draft. Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
+*Status:* draft, revised the same day after a review (§12). Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
 
 **Why.** RQ1 found that LLM-written faults are killed less often than operator faults (primary gap −0.230 after 10.16, 75 tasks). All LLM faults so far come from one procedure: the whole class is rewritten and the model chooses where the fault goes. RQ1-S asks whether the conclusion still holds when LLM faults come from a second, published procedure, LLMorpheus (Tip, Bell and Schäfer, TSE 2025), adapted to Python.
 
@@ -2369,12 +2369,14 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - `loop`: `For.target`, `For.iter`, the header `target in iter`;
   - `loop_comp` / `cond_comp`: comprehension iterators and filters, tagged;
   - `call`: the callee (receiver included), each positional argument, each keyword argument, and `all_args` (first to last argument when there are at least two, or the empty gap of `()`). The inner `super()` is skipped.
-- *One-line rule:* a site spans one line, and a call is considered only if its end line − start line ≤ 1 (LLMorpheus's `maxLinesInPlaceHolder` = 1).
+- *One physical line:* every site lies on one physical line, and a call gives sites only if the whole call does (start line = end line). LLMorpheus's own default (`maxLinesInPlaceHolder` = 1) also admits a call over two lines. The stricter rule is simpler to state and removes nothing here (below).
+- *Inside the parentheses:* an argument, keyword or `all_args` site lies strictly inside its call's parentheses. A bare generator argument (`sum(x for x in xs)`) has an AST span that includes the call's own parentheses, so it is not an argument site; its iterator and filters still are.
+- *Overlapping sites:* sites nest, for example an argument inside an argument list inside an assigned value. Each site is generated and checked on its own. The scope check (§5) accepts a mutant only if it equals the reference outside the site's anchor.
 - *Extension kind `py_expr` (not LLMorpheus):* the value of `Return`, `Assign`, `AugAssign`, `AnnAssign`.
 - *Spans* are UTF-8 byte offsets. A replacement is spliced byte for byte; every other byte stays identical.
 - *Checked before this draft* (351 evaluation references; plan P2):
   - 0 span problems, and splicing the original back is the identity everywhere;
-  - no reference has a multi-line call, so the one-line rules remove no site;
+  - the references are stored one statement per line, with generator arguments in their own parentheses (as `ast.unparse` writes them). None of the 4,060 calls in scope spans two lines, and no argument shares its call's parentheses, so the two rules above remove no site. Rebuilding the draws with the revised code gives the same site lists (the same hashes as before);
   - 196 call sites lie inside f-strings and are excluded.
 - *Coverage:*
   - statements in method bodies holding a site: 60.8% (LLMorpheus kinds), 94.3% (with `py_expr`);
@@ -2390,14 +2392,22 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 
 #### 3. Arms and prompts (`src/meta_real_eval/rq1/location_mutator.py`)
 - *Common to both arms:*
+  - the system prompt: LLMorpheus's "mutation testing expert" prompt;
   - the module with `<PLACEHOLDER>` at the site (LLMorpheus's whitespace normalisation inside parentheses; a module longer than 200 lines is cut to the placeholder line ± 100);
   - the original fragment;
-  - three answers as fenced single-line code blocks, each with an explanation, ending with "DONE." (LLMorpheus `template-full`).
-- *S1, faithful:* LLMorpheus's system prompt (mutation testing expert) and instruction ("a buggy code fragment that has different behavior…", with its sentence suggesting operator, constant, variable or call changes).
-- *S2, instruction-matched:* our whole-source instruction restated for a placeholder ("exactly ONE subtle semantic fault … realistic … NOT a trivial operator swap"). The sentence suggesting operator changes is dropped, because it contradicts that instruction.
+  - three answers as fenced single-line code blocks, each with an explanation, ending with "DONE." (LLMorpheus `template-full`);
+  - the generation settings (§4).
+- *Only the instruction paragraph of the user message differs.* A test checks that the two arms' messages are equal byte for byte outside it.
+- *S1, LLMorpheus-style prompt replication, adapted to Python and the RQ1 model settings:* LLMorpheus's instruction ("a buggy code fragment that has different behavior…", with its sentence suggesting operator, constant, variable or call changes). It is an adaptation, not a reproduction:
+  - LLMorpheus is a JavaScript/TypeScript tool; here the code and the site kinds are Python's (§1);
+  - the models are the three RQ1 models at model-card sampling, whereas LLMorpheus's default is temperature 0;
+  - the retries (§4) and the funnel (§5) are ours.
+- *S2, instruction-matched:* the instruction of our whole-source mutator, restated for a placeholder: exactly ONE subtle semantic fault, realistic, syntactically valid, NOT a trivial operator swap, and different from the original.
+  - In the whole-source mutator this text is the system prompt. Here it moves into the instruction paragraph, so that both arms share one system prompt.
+  - LLMorpheus's sentence suggesting operator changes is dropped, because it contradicts that instruction.
 - *Pinned* (`tests/test_rq1/test_location_mutator.py`; sha256 of the system and user templates):
-  - S1 `f560989c4ffc4489e27162759b0467330f15dfab237fb862118ae26ef4b65885`;
-  - S2 `322409aba109298ece0da994051393fee84bccd1b9122469edca216eae85a5aa`.
+  - S1 `f560989c4ffc4489e27162759b0467330f15dfab237fb862118ae26ef4b65885` (unchanged by the revision);
+  - S2 `35071f72f4e6a789e559a2fe8312093d9f0e1a45ae7a5ae94cc14515fae5e606` (replaces `322409ab…`, which had its own system prompt).
 
 #### 4. Generation
 - *Models and settings:* the three RQ1 models, at model-card sampling (the profile temperature overrides the caller's, as for the whole-source mutants), `rq1.max_tokens`, n = 1 per request.
@@ -2431,15 +2441,22 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 - *Groups:* every ok site mutant joins `fault_groups.build_groups` with source `llm_site`, together with the stored operator and whole-source records of its task.
   - A group with several sources (or both arms) counts for each.
   - The overlap shares are reported: site ∩ operator (the analogue of LLMorpheus's "mutants StrykerJS cannot produce"), S1 ∩ S2, site ∩ whole-source.
-- *P verdict for every group, whatever its equivalence verdict:* killed = P does not pass on the group's representative program, with the RQ1 rule. A whole-suite timeout is re-run once alone, and a lasting timeout is recorded with its reason ("missing"), never as a kill.
+- *P verdict for every group, whatever its equivalence verdict:* killed = P does not pass on the group's representative program, with the RQ1 rule of 10.16, under which a single timed-out test is a kill. A run in which every test timed out is re-run once alone. If it stays so, it is recorded with its reason ("missing"), never as a kill.
 - *Historical equivalence filter:* re-run for all sources and reported. No confirmatory population depends on it (10.16).
 - *Witnesses:* on the 98 supported evaluation tasks, with the G2 settings and frozen, stored Hypothesis pools, all sources in one job.
-- *Kill type:* the stored outcomes have no exception type, so a crash cannot be told from an assertion failure per test. As in RQ5 (10.17 §2), "fails every test" is recorded as the crash proxy and drives the crash-kill sensitivity.
+- *How kills fail (descriptive, never a filter):* P is run afresh on every group, so each failing test is recorded with its failure type:
+  - assertion (an `AssertionError`, or a pytest failure such as "DID NOT RAISE");
+  - another exception escaping, with its type;
+  - unexpected pass, timeout, or error.
+  - Two shares are reported per source over the killed groups: groups that fail every P test (the *universal-test-failure proxy*), and groups with at least one failing test that ended with another exception.
+  - Neither is a crash rate. A program can fail every test through wrong outputs without crashing, and an exception in a test can come from a wrong value passed on. The words "crash" and "crash kill" are not used for either.
 - *Reference check per task:* P is first run on the reference. A runner error stops the task with `error.txt` (an environment problem, never a row of missing verdicts; RQ5 Phase 3 lesson, 10.17 §15). A reference that does not pass P is recorded, and the analysis leaves that task out and lists it.
 
 #### 7. Endpoints
 - *Unit:* the fault group; per-task kill rates per source; equal task weights; task-cluster bootstrap, B = 2,000, seed 20261224.
-- *Primary:* the change in the operator gap between S2 and whole-source (W) on primary confirmed (D3) groups. Per task the operator rate cancels, so this is the paired per-task S2 − W difference in kill rate. It is computed on the tasks where S2, W and operators all have groups.
+- *Primary:* the change in the operator gap between S2 and whole-source (W) on primary confirmed (D3) groups. Per task the operator rate cancels, so this is the paired per-task S2 − W difference in kill rate.
+  - It is computed on the *evaluable paired tasks*: the tasks that pass the reference check and where S2, W and operators each have at least one group with a P verdict in the population.
+  - A task without an LLMorpheus-kind site (45 of the 351 evaluation tasks) can never be one, nor can a task where no S2 option passed the funnel. The conclusions are stated for the evaluable tasks, never for all 351.
 - *Secondary (Holm, 4):*
   - S1 − S2, paired by site (both arms at the same site);
   - S1 − operators;
@@ -2456,21 +2473,29 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - site first-attempt only.
 - *Population ladder:*
   - confirmed (D3);
-  - all tasks, re-run filter + explicit P verdicts (a filter check that errored is no verdict: the group is then only in the next rung);
-  - all tasks without an equivalence filter.
+  - all groups, re-run filter + explicit P verdicts (a filter check that errored is no verdict: the group is then only in the next rung);
+  - all groups without an equivalence filter.
+  - Each rung has its own evaluable paired tasks, and their number is reported. "All groups" means all groups on those tasks; it does not mean all 351 tasks.
   - A conclusion is drawn only where these agree in direction; otherwise the result is reported as population-dependent.
-- *Selection check:* the W − operator gap on the analysis tasks, on all tasks, and on the tasks left out (in the historical data, tasks without a site had −0.101, against −0.201).
-- *Reading* (δ = 0.0575 = 25% of the corrected gap −0.230, in line with the 20% "conclusion changes" rule of 10.12):
-  - *practically equivalent:* the 90% CI lies inside ±δ;
+- *Selection check (per rung):* the W − operator gap on the rung's evaluable tasks, on all tasks with W and operator groups, and on the tasks left out. In the historical data, tasks without a site had −0.101, against −0.201. A larger rung has more tasks, but it is still a selection, and this check is reported next to its result.
+- *Reading:*
+  - *practically equivalent:* the 90% CI lies inside ±δ, so the estimate must lie within δ − (half-width) of 0;
   - *materially different:* the 95% CI excludes 0 and the estimate lies outside ±δ;
   - *inconclusive:* otherwise.
+- *δ = 0.0575, a quarter of the corrected gap −0.230.*
+  - Why a quarter: a difference smaller than that leaves the RQ1 statement unchanged in substance. Under procedure 2 the operator gap would still lie between about −0.17 and −0.29, so LLM faults would still be killed clearly less often.
+  - The first draft called δ "in line with the 20% rule of 10.12". That was wrong and is withdrawn: 10.12's 20% applies to headline counts, not to the size of a gap, so it does not fix δ. 10.12 is unchanged.
+  - The CIs are always printed, and the reading at 0.046 (20% of the gap) is printed next to the main one. A reader who prefers that number can apply it. The main reading uses 0.0575.
 
 #### 8. Precision, accepted outcomes and the site count
 - *Projection* (plan P1, from the stored historical RQ1 data):
   - the per-task W − O difference has SD 0.334, with between-task variance 0.076 against within-task 0.035;
   - whole-source has a median of 3 groups per task;
   - so the 90% half-width of S2 − W is about 0.05–0.08 at 75 tasks and 0.03–0.05 at about 200, and the number of sites barely changes it.
-- *Accepted outcomes:* on the confirmed population, a *practically equivalent* reading is not expected. A difference must be about 0.08 for its CI to exclude 0. *Inconclusive* is an accepted, reported outcome. Equivalence is read only on the all-task population.
+- *Accepted outcomes:*
+  - On the confirmed population, a *practically equivalent* reading is not expected, and a difference must be about 0.08 for its CI to exclude 0. *Inconclusive* is an accepted, reported outcome.
+  - Equivalence can be read only on the all-groups rungs, and only if the estimate lies within δ − (half-width) of 0. Those rungs cover the evaluable paired tasks with a site, not all 351 tasks (§7).
+  - The number of sites is not raised to buy precision: the between-task variance dominates, and more sites per task barely move the half-width.
 - *Measured on freia (2026-12-24;* `scripts/f1_precision_input.py` over `witness/full` with the explicit P verdicts of 10.16, `results_tier2_ext/sites/precision/precision_input.json`*):* per-task W − O differences and the projected 90% half-width of S2 − W at heterogeneity 1× and 12 S2 groups per task:
 
   | population | paired tasks | SD | between | within | half-width | ≤ δ? |
@@ -2481,7 +2506,13 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   | full trace | 82 | 0.321 | 0.065 | 0.038 | 0.059 | only at 24 groups |
   | unresolved counted as survived | 97 | 0.362 | 0.098 | 0.034 | 0.061 | no |
 
-  So on the confirmed population a difference must be about 0.08 for its 95% CI to exclude 0, and *practically equivalent* is out of reach. The S2 − W task set is also smaller than 75, because tasks without a site drop out. On the all-task population (about 200 tasks) equivalence is reachable. This confirms the reading above before any Feature 1 outcome exists.
+  So on the confirmed population a difference must be about 0.08 for its 95% CI to exclude 0, and *practically equivalent* is out of reach. These rows count every paired task, so they overstate the S2 − W task set: tasks without a site drop out. The rows restricted to the tasks with a site follow.
+- *Restricted to the evaluation tasks with an LLMorpheus-kind site* (`f1_precision_input.py --draft`, freia; review point 8): *pending, filled in before adoption.* For each population: the tasks with a site among the paired tasks, their SD and half-width, the largest |estimate| that could still read as equivalent, and the paired tasks without a site with their W − O mean. The draft has 306 of the 351 evaluation tasks with a site.
+- *Expected primary task count (after the pilot, before the freeze):*
+  - Inputs from the pilot: per model, the share q_m of S2 units with an ok option; and the share c of S2 groups confirmed on the supported development tasks. If there are fewer than 20 such groups, c is the historical whole-source share, and this is stated.
+  - Expected primary tasks: Σ_t [1 − Π_m (1 − q_m·c)^k_t] over the paired confirmed tasks with a site, where k_t = min(S, primary sites of t). The script also gives the projected half-width at that number (`f1_precision_input.py --site-yield … --confirm-share … --s …`).
+  - Both go into the freeze entry, with the decision to run. They use yield and confirmation only, no kill outcome, and they never choose S (the coverage rule does).
+  - The full run does not stand or fall with the primary alone: S1 − S2 paired by site (within-site pairing removes the between-task variance) and the all-groups rungs are informative on their own. The projection fixes in advance how precise the primary can be.
 - *Coverage rule for S* (yield only; no kill rate is looked at): the smallest S ∈ {6, 9, 12} such that, in the pilot, at least 90% of the development tasks with a site have ≥2 distinct ok S2 groups for every model.
 
 #### 9. Wording
@@ -2489,9 +2520,13 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - where the fault goes;
   - which code can be touched;
   - output form (a class vs a fragment);
+  - prompt frame (W: our instruction is the system prompt; S2: the same instruction in the user message, under LLMorpheus's system prompt);
   - sampling structure (5 completions per request with 3 kept, vs 1 answer with 3 options);
   - generation date and serving.
-- No sentence attributes a difference to location-based prompting alone. The only isolated contrast is S1 − S2.
+- No sentence attributes a difference to location-based prompting alone.
+- The only isolated contrast is S1 − S2: same sites, system prompt, context, answer format and settings; only the instruction paragraph differs. It compares two instructions, not "LLMorpheus" with "our method".
+- S1 is called an LLMorpheus-style prompt replication, adapted to Python and the RQ1 model settings. It is never presented as LLMorpheus itself.
+- Conclusions are stated for the evaluable tasks (§7). The 45 evaluation tasks without an LLMorpheus-kind site are named as a limitation of the method's reach.
 - Temperature is not a difference (model-card sampling in both). Fault hints occurred only for gemma on 5 of 375 tasks.
 
 #### 10. Gates and order
@@ -2499,11 +2534,13 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
    - span and round-trip checks on all references;
    - identical site lists under Python 3.11 and 3.12;
    - planted scope violations caught;
-   - prompt hashes pinned;
+   - nested and overlapping sites: each site of a test class with nested calls, empty `()` gaps and generator arguments is replaced on its own; the module parses, the scope check accepts it, every edit lies in the site's anchor, and every site that does not overlap it is still found unchanged; answers that spill into a neighbouring site are rejected;
+   - prompt hashes pinned, and the two arms' messages equal outside the instruction paragraph;
    - fake-model generation tests (success, format error, no answer, resume);
-   - analysis tested on fake data;
+   - analysis tested on fake data; the P-verdict reader tested on the benchmark's real result types;
    - architecture test;
    - isolation diff check.
+   - After the revision of §12, the freia drafts are rebuilt with the revised code and compared again (on the laptop the site lists are unchanged).
 2. *Adoption of this section by the author.*
 3. *Development pilot* (24 tasks; draws with S = 12; gemma first, then the two vLLM models).
    - *G3b:*
@@ -2513,7 +2550,18 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
      - 30 seeded ok mutants checked by hand by the author (a single-site edit, as intended);
      - joint-evaluation dry run: a P verdict or reason for every group, witness replays on the 5 supported development tasks, and two runs giving identical results;
      - cost per model.
-4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S, prompt hashes, the confirmed SD and n, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
+4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S, prompt hashes, the confirmed SD and n, the expected primary task count and its half-width (§8), the decision to run, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
 
 #### 11. What may change after the pilot
 Only parsing and format (extraction, encoding, the runner), and the choice of S by §8. The prompts, kinds, draws, funnel, endpoints and δ are fixed now.
+
+#### 12. Revisions after the review of 2026-12-24 (before adoption; no model call had been made)
+1. *S1 vs S2:* the arms had different system prompts, so S1 − S2 compared two prompt packages. Now both use LLMorpheus's system prompt and only the instruction paragraph differs (§3). S2's prompt hash changed; S1's did not.
+2. *Line rule:* "end line − start line ≤ 1" admitted a call over two lines while the text said "one line". Now one physical line for the site and its call (§1). On this corpus no site changes.
+3. *Populations:* "all-task population" is replaced by the evaluable paired tasks of each rung (§7). Rows restricted to the tasks with a site are added to §8.
+4. *Crash proxy:* renamed the universal-test-failure proxy; descriptive only. The failure type of each failing test is now recorded from the fresh P run (§6).
+5. *δ:* the link to 10.12's 20% rule was wrong and is withdrawn; δ stays 0.0575 with its own reason, and the reading at 0.046 is printed next to it (§7).
+6. *Overlapping sites:* argument sites must lie inside their call's parentheses, and the nested-site tests are part of G3a (§1, §10).
+7. *Wording:* S1 is an LLMorpheus-style prompt replication, adapted to Python and the RQ1 model settings (§3, §9).
+8. *Expected task count:* the restricted precision rows (before adoption) and the expected primary task count from the pilot yield (before the freeze) are added (§8).
+- Found while checking these points: the joint-evaluation script read a test-outcome field that the benchmark's result objects do not have, so every P verdict would have failed on freia. Its test used a fake with the same wrong field. It also treated a single timed-out test as missing, against 10.16. Both are fixed, and the test now uses the real result types.

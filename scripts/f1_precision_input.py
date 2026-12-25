@@ -21,6 +21,10 @@ that could still read as practically equivalent (δ − half-width). Within each
 mean of the tasks with a site minus that of the tasks without one, with a 95% bootstrap CI (tasks
 resampled within each set; B = 2,000, seed 20261224).
 
+Tasks whose reference does not pass P in the coupling run (the reference row of its
+``detection.json``) are left out of every population, as 10.19 §6 leaves such tasks out of the
+analysis: their P verdicts cannot judge a kill. They are listed in the output.
+
 Populations: the five of ``analyze_rq1_witness.POPULATIONS`` and ``all_unfiltered`` (every group
 with a verdict, whatever its historical equivalence verdict; defined here, the imported script is
 not changed). The 10.19 ladder maps onto them as: confirmed = ``primary``; all groups with the
@@ -72,6 +76,19 @@ def per_task_rates(results: list[dict], member, verdict) -> dict:
             for s in arw.sources_of(g):
                 per.setdefault(r["task"], {}).setdefault(s, []).append(bool(killed))
     return per
+
+
+def reference_fails_p(coupling_dir: Path) -> dict:
+    """Tasks of the coupling run by the P result of their reference row: {"fails": [...], "not_checked": [...]}."""
+    fails, unchecked = [], []
+    for p in sorted(coupling_dir.glob("*/detection.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        ref = next((x for x in d.get("programs", []) if x.get("kind") == "reference"), None)
+        if ref is None or ref.get("p_passed_all") is None:
+            unchecked.append(d["task"])
+        elif ref["p_passed_all"] is False:
+            fails.append(d["task"])
+    return {"fails": fails, "not_checked": unchecked}
 
 
 def task_diffs(per: dict) -> dict:
@@ -202,12 +219,18 @@ def main(argv=None) -> int:
     if not results:
         raise SystemExit(f"ERROR: no */witness.json under {args.witness}")
     p_verdicts, info = arw.load_p_verdicts(args.p_verdicts)
+    refs = reference_fails_p(args.p_verdicts)
+    excluded = sorted(r["task"] for r in results if r["task"] in set(refs["fails"]))
+    results = [r for r in results if r["task"] not in set(excluded)]
     draft = json.loads(args.draft.read_text(encoding="utf-8")) if args.draft else None
     res = analyse(results, p_verdicts, draft, args.site_yield, args.confirm_share, args.s)
     res.update(witness=args.witness.as_posix(), p_verdicts=info, tasks=len(results),
+               tasks_excluded_reference_fails_p=excluded, reference_not_checked=refs["not_checked"],
                authoritative=all(r.get("gated") for r in results))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "precision_input.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    print(f"left out, reference fails P in the coupling run: {excluded or 'none'}; "
+          f"reference row missing: {len(refs['not_checked'])} tasks")
     if draft is not None:
         print(f"draft: {res['draft_tasks']} tasks, {res['draft_tasks_with_site']} with an LLMorpheus-kind site; "
               f"witness tasks with a site: {res['witness_tasks_with_site']} of {len(results)}")

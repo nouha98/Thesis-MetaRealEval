@@ -66,6 +66,17 @@ def test_selection_difference_ci_covers_zero_when_the_sets_do_not_differ():
     assert fp.selection_difference(a, a) == fp.selection_difference(a, a)           # seeded
 
 
+def test_tasks_whose_reference_fails_p_are_found_from_the_coupling_rows(tmp_path):
+    import json
+    for task, ref in (("A", {"kind": "reference", "p_passed_all": True}), ("B", {"kind": "reference", "p_passed_all": False}),
+                      ("C", None)):
+        d = tmp_path / task
+        d.mkdir()
+        progs = [{"kind": "mutant", "id": "g1", "p_passed_all": False}] + ([ref] if ref else [])
+        (d / "detection.json").write_text(json.dumps({"task": task, "programs": progs}), encoding="utf-8")
+    assert fp.reference_fails_p(tmp_path) == {"fails": ["B"], "not_checked": ["C"]}
+
+
 def test_ladder_populations_include_the_no_filter_rung():
     assert set(fp.arw.POPULATIONS) < set(fp.POPULATIONS) and fp.POPULATIONS["all_unfiltered"]({}, False)
 
@@ -91,3 +102,5 @@ def test_cost_estimate_arithmetic():
     assert e["m"]["tokens_per_call"] == 100 + 100 + pc.ANSWER_TOKENS
     assert e["m"]["f=0.0"] == {"attempts_per_unit": 1.0, "tokens": 1000, "gpu_hours": 1.5}
     assert e["m"]["bound (4 attempts)"]["tokens"] == 4000 and "gpu_hours" not in e["g"]["f=0.0"]
+    e2 = pc.estimate([400, 400], profile, tokens_per_gpu_hour={"m": 1000.0}, start=0.5, shares=(0.0,), attempts=1.5)
+    assert e2["m"]["measured (1.5 attempts)"] == {"attempts_per_unit": 1.5, "tokens": 1500, "gpu_hours": 2.0}

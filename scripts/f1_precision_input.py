@@ -17,7 +17,14 @@ Feature 1 enters: only the stored RQ1 data. The analysis functions are imported 
 tasks with at least one LLMorpheus-kind site, the only tasks on which S2 − W can exist (review of
 2026-12-24). Reported: the counts, the decomposition and projection on that set, the paired tasks
 without a site and their W − O mean (a preview of the selection check), and the largest |estimate|
-that could still read as practically equivalent (δ − half-width).
+that could still read as practically equivalent (δ − half-width). Within each population, the W − O
+mean of the tasks with a site minus that of the tasks without one, with a 95% bootstrap CI (tasks
+resampled within each set; B = 2,000, seed 20261224).
+
+Populations: the five of ``analyze_rq1_witness.POPULATIONS`` and ``all_unfiltered`` (every group
+with a verdict, whatever its historical equivalence verdict; defined here, the imported script is
+not changed). The 10.19 ladder maps onto them as: confirmed = ``primary``; all groups with the
+filter = ``historical``; all groups without a filter = ``all_unfiltered``.
 
 ``--site-yield`` (after the pilot; one value per model: the share of S2 units with an ok option)
 and ``--confirm-share`` (the share of S2 groups confirmed on the supported development tasks):
@@ -31,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import statistics as st
 import sys
 from pathlib import Path
@@ -40,6 +48,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analyze_rq1_witness as arw  # noqa: E402
 
 LLMORPHEUS = ("cond", "loop", "loop_comp", "cond_comp", "call")
+POPULATIONS = {**arw.POPULATIONS, "all_unfiltered": lambda g, sup: True}
+SEED, N_BOOT = 20261224, 2000
 
 DELTA = 0.0575            # 25% of the corrected primary gap -0.230 (10.16, 10.19 §7)
 Z90 = 1.6448536269514722
@@ -62,6 +72,27 @@ def per_task_rates(results: list[dict], member, verdict) -> dict:
             for s in arw.sources_of(g):
                 per.setdefault(r["task"], {}).setdefault(s, []).append(bool(killed))
     return per
+
+
+def task_diffs(per: dict) -> dict:
+    """{task: W − O kill rate} for the tasks with both sources."""
+    out = {}
+    for t, v in per.items():
+        w, o = v.get("llm_whole"), v.get("operator")
+        if w and o:
+            out[t] = sum(w) / len(w) - sum(o) / len(o)
+    return out
+
+
+def selection_difference(with_site: list, without_site: list) -> dict:
+    """Mean W − O with a site minus without one; 95% CI from resampling tasks within each set."""
+    if len(with_site) < 2 or len(without_site) < 2:
+        return {"estimate": None, "ci95": None}
+    rng = random.Random(SEED)
+    boots = sorted(st.mean(rng.choices(with_site, k=len(with_site))) - st.mean(rng.choices(without_site, k=len(without_site)))
+                   for _ in range(N_BOOT))
+    return {"estimate": st.mean(with_site) - st.mean(without_site),
+            "ci95": [boots[int(0.025 * N_BOOT)], boots[int(0.975 * N_BOOT) - 1]]}
 
 
 def decompose(per: dict) -> dict:
@@ -135,7 +166,7 @@ def analyse(results: list[dict], p_verdicts: dict, draft: Optional[dict] = None,
     if sites is not None:
         res["draft_tasks"], res["draft_tasks_with_site"] = len(draft["tasks"]), len(sites)
         res["witness_tasks_with_site"] = sum(r["task"] in sites for r in results)
-    for name, member in arw.POPULATIONS.items():
+    for name, member in POPULATIONS.items():
         per = per_task_rates(results, member, lambda t, g: arw.stored_or_p(t, g, p_verdicts))
         d = with_projection(decompose(per))
         if sites is not None:
@@ -143,6 +174,9 @@ def analyse(results: list[dict], p_verdicts: dict, draft: Optional[dict] = None,
             ns = decompose({t: v for t, v in per.items() if t not in sites})
             d["with_site"] = ws
             d["without_site"] = {k: ns.get(k) for k in ("paired_tasks", "mean_w_minus_o")}
+            diffs = task_diffs(per)
+            d["with_minus_without_site"] = selection_difference([x for t, x in diffs.items() if t in sites],
+                                                                [x for t, x in diffs.items() if t not in sites])
             if site_yield and ws.get("paired_tasks", 0) >= 2:
                 paired = [t for t, v in per.items() if t in sites and v.get("llm_whole") and v.get("operator")]
                 n_exp = expected_tasks([min(s, sites[t]) for t in paired], site_yield, confirm)
@@ -181,7 +215,7 @@ def main(argv=None) -> int:
     def line(label, d):
         if "sd" not in d:
             return f"{label}: n={d.get('paired_tasks')}"
-        return (f"{label}: n={d['paired_tasks']} SD={d['sd']:.3f} between={d['var_between']:.4f} "
+        return (f"{label}: n={d['paired_tasks']} mean W-O={d['mean_w_minus_o']:.3f} SD={d['sd']:.3f} between={d['var_between']:.4f} "
                 f"within={d['var_within']:.4f} hw90(c=1,g=12)={d['projected_half_width_90']['c1.0_g12']:.3f} "
                 f"max|est| for equivalence={d['max_abs_estimate_for_equivalence_c1_g12']:.3f} "
                 f"reachable={d['delta_reachable_at_c1']}")
@@ -193,6 +227,9 @@ def main(argv=None) -> int:
             ns = d["without_site"]
             m = ns.get("mean_w_minus_o")
             print(f"  without a site: n={ns.get('paired_tasks')} mean W-O={'n/a' if m is None else f'{m:.3f}'}")
+            sd_ = d["with_minus_without_site"]
+            if sd_["estimate"] is not None:
+                print(f"  with minus without a site: {sd_['estimate']:.3f} [95% CI {sd_['ci95'][0]:.3f}, {sd_['ci95'][1]:.3f}]")
         if "expected_primary" in d:
             e = d["expected_primary"]
             print(f"  expected after the pilot: {e['expected_tasks']} tasks at S={e['s']}, "

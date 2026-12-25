@@ -63,7 +63,10 @@ def test_primary_secondary_and_readings_on_known_data():
     assert s["S1-O"]["estimate"] == 0.25 and s["S2-O"]["estimate"] == -0.25 and s["S1-W"]["estimate"] == 0.5
     assert s["S1-O"]["p_text"] == "< 0.0005" and s["S1-O"]["holm"] is not None
     assert c["reference_W-O_same_tasks"]["estimate"] == -0.25
-    assert res["ladder"]["agreement"] == "consistent" or res["ladder"]["signs"]["confirmed"] == 0
+    lad = res["ladder"]                                     # every population: S2 − W = 0 exactly
+    assert lad["headline"]["population"] == "confirmed" and lad["headline"]["reading"] == "practically equivalent"
+    assert lad["agreement"] == "no direction" and lad["directional_conclusion"] is None
+    assert lad["directions"] == {"confirmed": 0, "all_filtered": 0, "all_unfiltered": 0}
 
 
 def test_sensitivities_change_membership_as_specified():
@@ -85,7 +88,38 @@ def test_population_ladder_excludes_unconfirmed_and_equivalent_groups():
     assert res["populations"]["confirmed"]["primary"]["estimate"] == -0.5      # S2 = s2b only (0)
     assert res["populations"]["all_filtered"]["primary"]["estimate"] == -0.5
     assert res["populations"]["all_unfiltered"]["primary"]["estimate"] == 0.0
-    assert res["ladder"]["agreement"] == "population-dependent"
+    # the unfiltered population shows no direction: it does not contradict the other two
+    assert res["ladder"]["directions"] == {"confirmed": -1, "all_filtered": -1, "all_unfiltered": 0}
+    assert res["ladder"]["agreement"] == "consistent" and res["ladder"]["directional_conclusion"] == -1
+
+
+def pop(est, ci95, ci90, delta=ar.DELTA):
+    b = {"estimate": est, "ci95": ci95, "ci90": ci90, "n_tasks": 50, "p_text": "x", "contrast": "S2 - W"}
+    b["reading"] = ar.reading(b, delta)
+    return {"primary": b}
+
+
+def test_headline_stays_confirmed_and_other_readings_are_secondary():
+    pops = {"confirmed": pop(0.03, [-0.08, 0.14], [-0.06, 0.12]),          # inconclusive
+            "all_filtered": pop(0.005, [-0.03, 0.04], [-0.025, 0.035]),    # practically equivalent
+            "all_unfiltered": pop(0.004, [-0.028, 0.036], [-0.02, 0.03])}
+    lad = ar.ladder(pops)
+    assert lad["headline"]["reading"] == "inconclusive" and lad["headline"]["population"] == "confirmed"
+    assert lad["secondary_readings"] == {"all_filtered": "practically equivalent", "all_unfiltered": "practically equivalent"}
+    assert lad["agreement"] == "no direction" and lad["directional_conclusion"] is None
+
+
+def test_ladder_opposite_directions_and_a_direction_only_off_the_headline():
+    pops = {"confirmed": pop(-0.12, [-0.2, -0.04], [-0.19, -0.05]),
+            "all_filtered": pop(0.08, [0.02, 0.14], [0.03, 0.13]),
+            "all_unfiltered": pop(0.01, [-0.03, 0.05], [-0.02, 0.04])}
+    lad = ar.ladder(pops)
+    assert lad["agreement"] == "population-dependent" and lad["directional_conclusion"] is None
+    pops["confirmed"] = pop(-0.05, [-0.15, 0.05], [-0.13, 0.03])            # headline inconclusive, all_filtered directional
+    pops["all_filtered"] = pop(-0.04, [-0.07, -0.01], [-0.065, -0.015])
+    lad = ar.ladder(pops)
+    assert lad["agreement"] == "consistent" and lad["directional_conclusion"] is None   # no direction on the headline
+    assert lad["secondary_readings"]["all_filtered"] == "different but small"
 
 
 def test_an_equivalence_error_is_not_a_verdict():
@@ -109,7 +143,7 @@ def test_tasks_whose_reference_fails_p_are_left_out():
 
 def test_reading_at_the_20_percent_margin_is_reported_next_to_the_main_one():
     b = {"estimate": 0.05, "ci95": [0.01, 0.09], "ci90": [0.015, 0.085]}
-    assert ar.reading(b) == "inconclusive"                                   # |0.05| < 0.0575
+    assert ar.reading(b) == "different but small"                            # |0.05| < 0.0575
     assert ar.reading(b, ar.DELTA_20) == "materially different"              # |0.05| > 0.046
     res = ar.analyse(*synthetic(), s=6)
     assert res["delta_20pct"] == 0.046
@@ -137,7 +171,12 @@ def test_reading_rules():
     assert ar.reading({"estimate": 0.01, "ci95": [-0.03, 0.05], "ci90": [-0.02, 0.04]}) == "practically equivalent"
     assert ar.reading({"estimate": 0.12, "ci95": [0.05, 0.19], "ci90": [0.06, 0.18]}) == "materially different"
     assert ar.reading({"estimate": 0.05, "ci95": [-0.03, 0.13], "ci90": [-0.02, 0.12]}) == "inconclusive"
-    assert ar.reading({"estimate": 0.04, "ci95": [0.01, 0.07], "ci90": [0.015, 0.065]}) == "inconclusive"
+    assert ar.reading({"estimate": 0.04, "ci95": [0.01, 0.07], "ci90": [0.015, 0.065]}) == "different but small"
+    # both practically equivalent and different but small: practically equivalent (10.17 §20)
+    assert ar.reading({"estimate": 0.02, "ci95": [0.005, 0.035], "ci90": [0.008, 0.032]}) == "practically equivalent"
+    # strict comparisons with ±δ: an estimate exactly at δ is not "outside"
+    assert ar.reading({"estimate": ar.DELTA, "ci95": [0.03, 0.09], "ci90": [0.035, 0.085]}) == "different but small"
+    assert ar.reading({"estimate": -0.07, "ci95": [-0.12, -0.02], "ci90": [-0.11, -0.03]}) == "materially different"
 
 
 class FakeBench:

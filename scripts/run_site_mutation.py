@@ -17,6 +17,12 @@ most 4 attempts, each with its own seed. A call without an answer is not an atte
 redone with the same seed (at most 3 times), then once with a re-drawn seed, and then the unit
 is written as ``missing_transport``. No generated code is executed here.
 
+Pilot ceiling (10.19 §4): ``--token-budget N`` stops the run before a unit would start once the
+model's units in ``--out`` have used N tokens (prompt + completion, cache hits not counted).
+Units already running finish, so the overshoot is at most ``--max-concurrent`` units. Units not
+started are written nowhere and are picked up by a later run. The run then exits with code 3 and
+says so: the author is told and decides; nothing is resumed without that decision.
+
 Isolation (plan rev. 3): this script changes no file RQ5 loads; gemma runs only while no RQ5
 gemma job runs, with a client limit of 4; vLLM jobs are named ``f1-...``.
 """
@@ -142,6 +148,18 @@ def render(args, cfg) -> dict:
     return {"prompts": n, "tasks": len(srcs)}
 
 
+def unit_tokens(u: dict) -> int:
+    """Tokens a unit cost: prompt + completion of every attempt that was not a response-cache hit."""
+    n = 0
+    for a in u.get("attempts", []):
+        meta = a.get("meta") or {}
+        if meta.get("cache_hit"):
+            continue
+        usage = meta.get("usage") or {}
+        n += (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
+    return n
+
+
 async def run(args, cfg, llm_cfg) -> dict:
     from meta_real_eval.core.cache import ResponseCache
     from meta_real_eval.core.llm_client import InnkubeClient
@@ -150,6 +168,8 @@ async def run(args, cfg, llm_cfg) -> dict:
     client = InnkubeClient(llm_cfg.llm, ResponseCache(args.out / "llm_cache" / args.model))
     sem = asyncio.Semaphore(args.max_concurrent)
     seed = cfg.extensions.seed
+    budget = getattr(args, "token_budget", None)
+    spent = {"tokens": sum(unit_tokens(u) for u in iter_units(args.out, args.model))}
 
     async def one(t, site, arm, rtree):
         path = sc.unit_path(args.out, args.model, t, site.site_id, arm)
@@ -159,10 +179,13 @@ async def run(args, cfg, llm_cfg) -> dict:
         base = {"task": t, "site_id": site.site_id, "kind": site.kind, "subkind": site.subkind, "arm": arm,
                 "model": args.model, "draws": sc.site_draws(draft["tasks"][t], site.site_id)}
         async with sem:
+            if budget is not None and spent["tokens"] >= budget:
+                return "not_started_budget"            # no file: a later run (after the author decides) does it
             try:
                 res = await run_unit(ask, srcs[t], site, arm, reference_tree=rtree)
             except MissingTransport as exc:
                 res = {"status": "missing_transport", "error": str(exc), "attempts": []}
+            spent["tokens"] += unit_tokens(res)
         sc.write_json_atomic(path, {**base, **res})
         return res["status"]
 
@@ -173,7 +196,8 @@ async def run(args, cfg, llm_cfg) -> dict:
         rtree = parse(src)
         jobs += [one(t, sites[sid], arm, rtree) for sid in sc.drawn_site_ids(rec, args.s) for arm in lm.ARMS]
     statuses = await asyncio.gather(*jobs)
-    return {"model": args.model, "units": len(jobs), **Counter(statuses)}
+    return {"model": args.model, "units": len(jobs), "tokens_spent_no_cache": spent["tokens"],
+            "token_budget": budget, **Counter(statuses)}
 
 
 def iter_units(out: Path, model: str = "*"):
@@ -186,7 +210,9 @@ def summary(args) -> dict:
     funnel = defaultdict(Counter)
     tokens = Counter()
     ok_codes = defaultdict(list)            # (model, task, site, arm) -> codes
+    spent = Counter()
     for u in iter_units(args.out):
+        spent[u["model"]] += unit_tokens(u)
         key = (u["model"], u["arm"], u["kind"])
         funnel[key]["units"] += 1
         funnel[key][f"unit_{u['status']}"] += 1
@@ -213,9 +239,13 @@ def summary(args) -> dict:
                               for m in models):
                 qualified += 1
         rule[s] = {"tasks": eligible, "qualified": qualified, "share": round(qualified / eligible, 4) if eligible else None}
-    chosen = next((s for s in sc.S_CHOICES if rule[s]["share"] is not None and rule[s]["share"] >= 0.9), None)
+    # if no S meets the rule, S = 12 and the coverage reached is reported (10.19 §8)
+    met = next((s for s in sc.S_CHOICES if rule[s]["share"] is not None and rule[s]["share"] >= 0.9), None)
+    chosen = met if met is not None else max(sc.S_CHOICES)
     res = {"funnel": {f"{m}|{a}|{k}": dict(c) for (m, a, k), c in sorted(funnel.items())},
-           "tokens": dict(tokens), "coverage_rule": rule, "chosen_S": chosen, "models": models}
+           "tokens": dict(tokens), "tokens_spent_no_cache": dict(spent), "coverage_rule": rule,
+           "coverage_rule_met": met is not None, "chosen_S": chosen, "coverage_at_chosen_S": rule[chosen]["share"],
+           "models": models}
     sc.write_json_atomic(args.out / "summary.json", res)
     return res
 
@@ -250,6 +280,7 @@ def main(argv=None) -> int:
     ap.add_argument("--temperature", type=float, default=0.9,
                     help="fallback only, as the whole-source mutator: a profiled model's own temperature wins")
     ap.add_argument("--ungated", action="store_true")
+    ap.add_argument("--token-budget", type=int, help="run: stop starting units once the model's units used this many tokens")
     args = ap.parse_args(argv)
     cfg = ec.load_ext_config(args.config)
     if args.cmd == "render":
@@ -268,7 +299,8 @@ def main(argv=None) -> int:
                            settings={"model": args.model, "s": args.s, "max_tokens": args.max_tokens,
                                      "max_concurrent": args.max_concurrent, "prompt_hashes": lm.prompt_hashes(),
                                      "max_attempts": sc.MAX_ATTEMPTS, "same_seed_redos": sc.SAME_SEED_REDOS,
-                                     "redraws": sc.REDRAWS, "draft_sha256": sc.sha256(args.draft.read_text(encoding="utf-8"))},
+                                     "redraws": sc.REDRAWS, "token_budget": args.token_budget,
+                                     "draft_sha256": sc.sha256(args.draft.read_text(encoding="utf-8"))},
                            argv=sys.argv)
         res = asyncio.run(run(args, cfg, llm_cfg))
     elif args.cmd == "summary":
@@ -276,6 +308,10 @@ def main(argv=None) -> int:
     else:
         res = export(args)
     print(json.dumps(res, indent=1)[:4000])
+    if args.cmd == "run" and res.get("not_started_budget"):
+        print(f"STOP: token budget {args.token_budget} reached; {res['not_started_budget']} units not started. "
+              "Report the spend and ask the author before any further run (10.19 §4).", file=sys.stderr)
+        return 3
     return 0
 
 

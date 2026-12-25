@@ -124,6 +124,7 @@ def test_summary_coverage_rule_and_export_feed_build_groups(tmp_path):
         write_unit(out, model, prim[0], "S1", [m1])
     res = rsm.summary(Namespace(draft=draft, out=out))
     assert res["coverage_rule"][6] == {"tasks": 1, "qualified": 1, "share": 1.0} and res["chosen_S"] == 6
+    assert res["coverage_rule_met"] and res["coverage_at_chosen_S"] == 1.0
     assert res["funnel"]["a|S2|" + prim[0].kind]["ok"] >= 1
     exp = rsm.export(Namespace(draft=draft, out=out))
     recs = [json.loads(line) for line in Path(exp["file"]).read_text(encoding="utf-8").splitlines()]
@@ -140,7 +141,9 @@ def test_summary_rule_fails_when_one_model_has_too_few_programs(tmp_path):
     code = lm.validate(SRC, while_site(), "s >= 100")["code"]
     write_unit(out, "a", by_id[rec["draws"]["primary"][0]], "S2", [code])
     res = rsm.summary(Namespace(draft=draft, out=out))
-    assert res["coverage_rule"][6]["qualified"] == 0 and res["chosen_S"] is None
+    assert res["coverage_rule"][6]["qualified"] == 0
+    # no S in {6, 9, 12} meets the rule: S = 12, and the coverage reached is reported (10.19 §8)
+    assert not res["coverage_rule_met"] and res["chosen_S"] == 12 and res["coverage_at_chosen_S"] == 0.0
 
 
 def test_compare_reports_differences(tmp_path, capsys):
@@ -185,6 +188,44 @@ def test_run_command_with_a_fake_client_writes_units_resumes_and_records_missing
     first = FakeClient.calls
     again = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
     assert again["skipped"] == n_units and FakeClient.calls == first          # resume: nothing re-sent
+
+
+def test_token_budget_stops_new_units_and_a_later_run_finishes_them(tmp_path, monkeypatch):
+    """10.19 §4: once the model's units have used the budget, no unit starts; nothing is written for
+    the units not started, and a later run (after the author decides) does them."""
+    draft, rec = draft_for(tmp_path)
+
+    class FakeClient:
+        def __init__(self, llm, cache):
+            pass
+
+        async def complete_detailed(self, model, messages, **kw):
+            return SimpleNamespace(choices=[fenced("None", "0")], meta={"usage": {"prompt_tokens": 3, "completion_tokens": 2}},
+                                   finish_reasons=["stop"])
+
+    import meta_real_eval.core.llm_client as llm_client
+    monkeypatch.setattr(llm_client, "InnkubeClient", FakeClient)
+    monkeypatch.setattr(rsm, "sources_for", lambda cfg, args, d: {"T": SRC})
+    args = Namespace(draft=draft, out=tmp_path / "pilot", model="m", max_concurrent=1, max_tokens=50, temperature=0.9,
+                     s=6, tasks="all", ungated=True, token_budget=12)
+    cfg = SimpleNamespace(extensions=SimpleNamespace(seed=20261112))
+    n_units = 2 * len(sc.drawn_site_ids(rec, 6))
+    res = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    written = list((args.out / "units" / "m").rglob("*.json"))
+    assert res["not_started_budget"] > 0 and len(written) == n_units - res["not_started_budget"]
+    assert 12 <= res["tokens_spent_no_cache"] <= 12 + 4 * 5               # overshoot: at most one unit in flight
+    assert sum(rsm.unit_tokens(json.loads(f.read_text(encoding="utf-8"))) for f in written) == res["tokens_spent_no_cache"]
+    args.token_budget = None
+    again = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    assert again["skipped"] == len(written) and "not_started_budget" not in again
+    assert len(list((args.out / "units" / "m").rglob("*.json"))) == n_units
+
+
+def test_unit_tokens_ignores_cache_hits():
+    u = {"attempts": [{"meta": {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}},
+                      {"meta": {"usage": {"prompt_tokens": 10, "completion_tokens": 5}, "cache_hit": True}},
+                      {"meta": {}}]}
+    assert rsm.unit_tokens(u) == 15 and rsm.unit_tokens({"attempts": []}) == 0
 
 
 def test_draft_with_other_prompts_is_refused(tmp_path):

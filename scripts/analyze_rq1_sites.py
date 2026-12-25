@@ -11,14 +11,26 @@ needs a P verdict; a group without one is counted per population and left out.
 
 * Primary: S2 − W per task (the change in the operator gap; the operator rate cancels), on the
   tasks where S2, W and O all have groups; equal task weights; task-cluster bootstrap.
-* Secondary (Holm, 4): S1 − S2 paired by site; S1 − O; S2 − O; S1 − W. W − O on the same tasks is
-  the reference.
+* Secondary (Holm over the four, within each population), each in the same population as the
+  primary but on its own tasks:
+  - S1 − S2 paired by site: unit = a primary-draw site at which both arms have at least one group
+    with a P verdict; per site, the S1 kill rate minus the S2 kill rate over the groups at that site
+    (a group with members of both arms counts in both); the site differences are averaged within
+    the task (equal site weights), then over tasks (equal task weights); the bootstrap resamples
+    tasks, so a task's sites stay together;
+  - S1 − O, S2 − O, S1 − W: per-task kill-rate differences on the tasks where both sources have
+    groups, equal task weights.
+  W − O on the primary's tasks is the reference.
 * Sensitivities: first-attempt W; kind-matched W; "+ py_expr"; without comprehension sites;
   without flagged groups; site first-attempt; pooled group-level rates.
 * Selection check: W − O on the analysis tasks, on all tasks with W and O, and on those left out.
 * Enriched draw, separately: site groups at enriched sites vs operator groups edited inside them.
-* Reading: practically equivalent / materially different / inconclusive (δ = 0.0575, a quarter of
-  the corrected gap −0.230); the reading under 0.046 (20%) is printed next to it.
+* Reading (10.17 §20 order): materially different, then practically equivalent, then different but
+  small, else inconclusive (δ = 0.0575); the reading under 0.046 is printed next to it.
+* Headline and ladder (10.19 §7): the confirmed population is always the headline. A population
+  shows a direction only if its 95% CI excludes 0. A directional conclusion is drawn only if the
+  confirmed population shows one and no other population shows the opposite one; readings of the
+  other populations are reported as secondary and never replace the headline.
 * Description of kills (never a filter): per source, the share of killed groups that fail every
   P test (the universal-test-failure proxy, not a crash measure) and the share in which some
   failing test ended with an exception other than an assertion failure.
@@ -170,14 +182,45 @@ def bootstrap(per_task: dict) -> dict:
             "p_text": f"< {1 / N_BOOT:g}" if p == 0 else f"{p:.4f}", "n_tasks": len(x)}
 
 
+def excludes_zero(b: dict) -> bool:
+    return b["ci95"] is not None and (b["ci95"][0] > 0 or b["ci95"][1] < 0)
+
+
 def reading(b: dict, delta: float = DELTA) -> Optional[str]:
+    """10.19 §7, checked in the order of 10.17 §20 (as ``analyze_rq5.reading``; comparisons with ±δ
+    strict): the 95% CI excludes 0 and the estimate lies outside ±δ; then the 90% CI inside ±δ; then
+    the 95% CI excludes 0 (estimate inside ±δ); else inconclusive. A result that is both practically
+    equivalent and different-but-small is reported as practically equivalent."""
     if b["estimate"] is None:
         return None
+    if excludes_zero(b) and abs(b["estimate"]) > delta:
+        return "materially different"
     if -delta < b["ci90"][0] and b["ci90"][1] < delta:
         return "practically equivalent"
-    if (b["ci95"][0] > 0 or b["ci95"][1] < 0) and abs(b["estimate"]) > delta:
-        return "materially different"
-    return "inconclusive"
+    return "different but small" if excludes_zero(b) else "inconclusive"
+
+
+def direction(b: dict) -> Optional[int]:
+    """+1 / −1 if the 95% CI excludes 0 (the sign of the estimate), 0 if it does not, None without an estimate."""
+    if b.get("estimate") is None:
+        return None
+    return (1 if b["estimate"] > 0 else -1) if excludes_zero(b) else 0
+
+
+def ladder(populations: dict, headline: str = "confirmed") -> dict:
+    """The headline is the confirmed population's primary reading, always. A population that does not
+    exclude 0 shows no direction; it neither supports nor contradicts. Agreement: "population-dependent"
+    if two populations show opposite directions, "consistent" if at least one shows a direction and
+    none shows the opposite, "no direction" if none shows one. A directional conclusion needs the
+    headline population to show a direction and no population to show the opposite."""
+    dirs = {n: direction(p["primary"]) for n, p in populations.items()}
+    shown = {d for d in dirs.values() if d}
+    agreement = "population-dependent" if len(shown) > 1 else ("consistent" if shown else "no direction")
+    head = populations[headline]["primary"]
+    conclusion = dirs[headline] if dirs[headline] and agreement == "consistent" else None
+    return {"headline": {"population": headline, **_short(head)}, "directions": dirs, "agreement": agreement,
+            "directional_conclusion": conclusion,
+            "secondary_readings": {n: p["primary"].get("reading") for n, p in populations.items() if n != headline}}
 
 
 def contrast(per: dict, x: str, y: str, need: tuple = ()) -> dict:
@@ -302,11 +345,7 @@ def analyse(evals: list[dict], draft: dict, s: int) -> dict:
     res = {"delta": DELTA, "delta_20pct": DELTA_20, "s": s, "tasks": len(evals), "tasks_excluded_reference_fails_p": excluded, "populations": {}}
     for name, pop in POPULATIONS.items():
         res["populations"][name] = analyse_population(evals, pop, draws, site_kind, s)
-    signs = {n: (np.sign(p["primary"]["estimate"]) if p["primary"]["estimate"] is not None else None)
-             for n, p in res["populations"].items()}
-    known = {v for v in signs.values() if v is not None}
-    res["ladder"] = {"signs": {k: (None if v is None else int(v)) for k, v in signs.items()},
-                     "agreement": "consistent" if len(known) == 1 and None not in signs.values() else "population-dependent"}
+    res["ladder"] = ladder(res["populations"])
     for e in evals:
         e.pop("_sites", None)
     return res
@@ -324,7 +363,13 @@ def report_lines(res: dict) -> list[str]:
         for c in rows:
             L.append(f"| {name} | {c['contrast']} | {f(c['estimate'])} | {ci(c['ci95'])} | {ci(c['ci90'])} | "
                      f"{c.get('p_text', 'n/a')} | {c['n_tasks']} | {c.get('reading') or ''} | {c.get('reading_20pct') or ''} |")
-    L += ["", f"Ladder: {res['ladder']['agreement']} {res['ladder']['signs']}"]
+    lad = res["ladder"]
+    h = lad["headline"]
+    concl = {1: "S2 above W", -1: "S2 below W", None: "none"}[lad["directional_conclusion"]]
+    L += ["", f"Headline (confirmed population): {h.get('reading')} (estimate {f(h.get('estimate'))}, "
+              f"95% CI {ci(h.get('ci95'))}, {h.get('n_tasks')} tasks).",
+          f"Ladder: {lad['agreement']}; directions {lad['directions']}; directional conclusion: {concl}.",
+          f"Secondary readings (never replace the headline): {lad['secondary_readings']}"]
     return L
 
 

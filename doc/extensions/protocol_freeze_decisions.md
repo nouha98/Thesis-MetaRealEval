@@ -2349,7 +2349,7 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 
 ### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; DRAFT, to be adopted by the author before any model call)
 
-*Status:* draft, revised the same day after a review (§12). Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
+*Status:* draft, revised after two reviews (§12). Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
 
 **Why.** RQ1 found that LLM-written faults are killed less often than operator faults (primary gap −0.230 after 10.16, 75 tasks). All LLM faults so far come from one procedure: the whole class is rewritten and the model chooses where the fault goes. RQ1-S asks whether the conclusion still holds when LLM faults come from a second, published procedure, LLMorpheus (Tip, Bell and Schäfer, TSE 2025), adapted to Python.
 
@@ -2421,7 +2421,29 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - Feature 1 code lives on its own branch, with a separate freia worktree, and changes no file RQ5 loads (list in the plan);
   - gemma calls run only while no RQ5 gemma job runs, with a client limit of 4;
   - vLLM jobs are named `f1-…`, run with `--nice`, and have their own cost log;
-  - pilot ceiling: ≤10 GPU-hours and ≤1M gemma tokens.
+  - client limits: gemma 4 (gateway); qwen38 8 and qwen36 16, as in RQ5 (10.18), so that the throughput below applies;
+  - pilot ceiling: at most 30 GPU-hours (qwen38 and qwen36 together) and 3.5M gemma tokens. It was raised from 10 GPU-hours and 1M tokens by the author on 2026-12-25, before any data. It is a decision about cost only, so that the ceiling covers the bound below.
+- *Expected cost of the development pilot* (`scripts/f1_pilot_cost.py`, no model call). There are 616 units per model: 24 tasks, S = 12 plus the extension and enriched draws, both arms.
+  - Tokens per call: the rendered prompt (mean 4,137 characters) at each model's tokens per character, plus its mean thinking tokens per completion, plus an answer of 300 tokens. The tokens per character and the thinking come from the stored RQ1 whole-source mutation calls (attempt 1, 375 tasks): gemma 0.250 and 41, qwen38 0.252 and 3,100, qwen36 0.230 and 6,313. This gives 1,376, 4,441 and 7,565 tokens per call.
+  - GPU-hours: tokens at RQ5 replicate 1's measured tokens per GPU-hour (qwen38 5.04M in 8.84 GPU-hours on 2 A100; qwen36 4.09M in 1.89), plus 0.5 GPU-hours per job for the server start.
+  - Retries: a share f of attempts without an ok option gives (1 − f⁴)/(1 − f) attempts per unit. f is unknown until the pilot measures it; 4 attempts per unit is the bound.
+
+  | attempts per unit | gemma tokens | qwen38 GPU-hours | qwen36 GPU-hours | vLLM total |
+  |---|---|---|---|---|
+  | 1 (f = 0, no retry) | 0.85M | 5.3 | 2.7 | 8.0 |
+  | 1.33 (f = 0.25) | 1.13M | 6.9 | 3.4 | 10.2 |
+  | 1.88 (f = 0.5) | 1.59M | 9.5 | 4.5 | 14.0 |
+  | 4 (bound) | 3.39M | 19.7 | 9.1 | 28.8 |
+
+  - The ceiling covers the bound (28.8 GPU-hours and 3.39M gemma tokens). The thinking length on a placeholder prompt may differ from that on a whole class, so these are estimates.
+- *When the ceiling is reached:*
+  - gemma runs with `--token-budget` set to the gemma tokens still available. A vLLM job gets a time limit such that limit × GPUs fits in the GPU-hours still available, as in 10.18's hard stop. So the ceiling cannot be passed, apart from the units already running when the budget is reached (at most the client limit).
+  - A run that stops at its budget or time limit starts no further pilot job. Units not started are not written, and nothing generated is discarded.
+  - The spend, the units done per model and arm, and the funnel are written in a dated pilot entry, and the author is asked. The author decides whether to raise the ceiling, reduce the pilot, or stop. The decision uses yield and cost only, never a kill outcome. Nothing resumes before that decision.
+- *Order of the pilot:*
+  1. gemma first.
+  2. A dated pilot entry then reports the attempts per unit (per arm) and the updated GPU forecast for the two vLLM models (`f1_pilot_cost.py --attempts`, at the attempts per unit measured with gemma). It reports no kill rate.
+  3. The vLLM jobs start only after the author's OK. They run with `--exclude kuat2`, and only when no RQ5 GPU job is waiting or running (checked with `squeue` before each submission).
 
 #### 5. Validation funnel and provenance
 - *Order:*
@@ -2457,12 +2479,13 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 - *Primary:* the change in the operator gap between S2 and whole-source (W) on primary confirmed (D3) groups. Per task the operator rate cancels, so this is the paired per-task S2 − W difference in kill rate.
   - It is computed on the *evaluable paired tasks*: the tasks that pass the reference check and where S2, W and operators each have at least one group with a P verdict in the population.
   - A task without an LLMorpheus-kind site (45 of the 351 evaluation tasks) can never be one, nor can a task where no S2 option passed the funnel. The conclusions are stated for the evaluable tasks, never for all 351.
-- *Secondary (Holm, 4):*
-  - S1 − S2, paired by site (both arms at the same site);
-  - S1 − operators;
-  - S2 − operators;
-  - S1 − W.
-  - The W − operator gap on the same tasks is reported as the reference. The enriched draw is reported separately (LLM vs operator at the same site).
+- *Secondary (Holm over the four):* each is computed in the same population as the primary, on its own tasks, in every rung. The headline secondary results are those of the confirmed population, with Holm applied within it.
+  - *S1 − S2, paired by site.* Unit: a primary-draw site at which both arms have at least one group with a P verdict in the population.
+    - Per site: the S1 kill rate minus the S2 kill rate, each over that arm's groups at the site (groups from all three models). A group with members of both arms counts in both.
+    - The site differences are averaged within the task (equal site weights), then over tasks (equal task weights).
+    - The bootstrap resamples tasks, so the sites of a task stay together. Tasks: those with at least one such site; W and operator groups are not needed.
+  - *S1 − operators, S2 − operators, S1 − W.* Unit: the task. The per-task difference in kill rate between the two sources, on the tasks where both have at least one group with a P verdict in the population; equal task weights; task-cluster bootstrap.
+  - The W − operator gap on the primary's tasks is reported as the reference. The enriched draw is reported separately (LLM vs operator at the same site).
 - *Sensitivities:*
   - whole-source first-attempt mutants only (no fault hint);
   - kind-matched: whole-source groups whose edit lies inside a cond / loop / call site (`mutation_sites.edit_kind`);
@@ -2476,16 +2499,31 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - all groups, re-run filter + explicit P verdicts (a filter check that errored is no verdict: the group is then only in the next rung);
   - all groups without an equivalence filter.
   - Each rung has its own evaluable paired tasks, and their number is reported. "All groups" means all groups on those tasks; it does not mean all 351 tasks.
-  - A conclusion is drawn only where these agree in direction; otherwise the result is reported as population-dependent.
-- *Selection check (per rung):* the W − operator gap on the rung's evaluable tasks, on all tasks with W and operator groups, and on the tasks left out. In the historical data, tasks without a site had −0.101, against −0.201. A larger rung has more tasks, but it is still a selection, and this check is reported next to its result.
-- *Reading:*
-  - *practically equivalent:* the 90% CI lies inside ±δ, so the estimate must lie within δ − (half-width) of 0;
-  - *materially different:* the 95% CI excludes 0 and the estimate lies outside ±δ;
-  - *inconclusive:* otherwise.
+- *Headline and agreement across rungs:*
+  - The confirmed rung is always the headline. Its reading is the result of RQ1-S.
+  - If it is inconclusive, a reading on another rung, *practically equivalent* included, is reported as secondary and never replaces it.
+  - *Direction:* a rung shows a direction only if its 95% CI excludes 0 (the sign of its estimate). An inconclusive rung, or a practically equivalent one whose CI contains 0, shows none: it neither supports nor contradicts.
+  - *Agree in direction:* no two rungs show opposite directions.
+  - A directional conclusion ("S2's gap is larger" or "smaller") is drawn only if the confirmed rung shows a direction and the rungs agree. If two rungs show opposite directions, the result is reported as population-dependent.
+- *Selection check (per rung):* the W − operator gap on the rung's evaluable tasks, on all tasks with W and operator groups, and on the tasks left out. A larger rung has more tasks, but it is still a selection, and this check is reported next to its result.
+  - *Correction of an earlier figure.* The plan (P1) gave −0.101 for the historical paired tasks without a site and −0.201 for those with one. That check decided "has a site" with a rough count (any `if`, `while`, `for`, comprehension or call in a method), which found 31 tasks without a site. The enumerator of §1 finds 33.
+  - Recomputed on the same stored data with the enumerator's site sets, the values are −0.129 (33 tasks) and −0.197 (170), both on all 203 historical paired tasks, before the exclusion of §8. The freia run over `witness/full` gives the same −0.129. 10.16 does not change these rows, so the difference came from the site count alone.
+  - The first revision of this draft attributed −0.129 to the explicit P verdicts of 10.16. That was wrong and is withdrawn.
+- *Reading,* checked in this order, as in 10.17 §20 (comparisons with ±δ are strict):
+  1. *materially different:* the 95% CI excludes 0 and the estimate lies outside ±δ;
+  2. *practically equivalent:* the 90% CI lies inside ±δ, so the estimate must lie within δ − (half-width) of 0;
+  3. *different but small:* the 95% CI excludes 0 and the estimate lies inside ±δ;
+  4. *inconclusive:* otherwise.
+  - A result that meets both 2 and 3 is reported as practically equivalent, and both intervals are shown.
 - *δ = 0.0575, a quarter of the corrected gap −0.230.*
-  - Why a quarter: a difference smaller than that leaves the RQ1 statement unchanged in substance. Under procedure 2 the operator gap would still lie between about −0.17 and −0.29, so LLM faults would still be killed clearly less often.
+  - δ is a pre-specified threshold for the practical interpretation of the result. It is not derived statistically, and it is not the only defensible margin.
+  - Its reason: a difference smaller than a quarter of the gap leaves the RQ1 statement unchanged in substance. Under procedure 2 the pooled operator gap would still lie between about −0.17 and −0.29, so LLM faults would still be killed clearly less often. This range refers to the pooled gap of −0.230.
   - The first draft called δ "in line with the 20% rule of 10.12". That was wrong and is withdrawn: 10.12's 20% applies to headline counts, not to the size of a gap, so it does not fix δ. 10.12 is unchanged.
-  - The CIs are always printed, and the reading at 0.046 (20% of the gap) is printed next to the main one. A reader who prefers that number can apply it. The main reading uses 0.0575.
+  - The CIs are always printed, and the reading at 0.046 (20% of the gap) is printed next to the main one. The main reading uses 0.0575.
+  - *Scale:* −0.230 is RQ1's pooled group-level gap (10.16: 128/294 LLM against 294/442 operator kills). The primary here is an equal-task-weight mean of per-task differences.
+    - On the 75 confirmed paired tasks, the mean per-task W − O gap is −0.240.
+    - On the primary tasks with a site (at most 51), where S2 − W is measured, it is −0.293 (§8).
+    - δ stays 0.0575 as pre-specified. These scales are stated with the result.
 
 #### 8. Precision, accepted outcomes and the site count
 - *Projection* (plan P1, from the stored historical RQ1 data):
@@ -2493,27 +2531,63 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - whole-source has a median of 3 groups per task;
   - so the 90% half-width of S2 − W is about 0.05–0.08 at 75 tasks and 0.03–0.05 at about 200, and the number of sites barely changes it.
 - *Accepted outcomes:*
-  - On the confirmed population, a *practically equivalent* reading is not expected, and a difference must be about 0.08 for its CI to exclude 0. *Inconclusive* is an accepted, reported outcome.
-  - Equivalence can be read only on the all-groups rungs, and only if the estimate lies within δ − (half-width) of 0. Those rungs cover the evaluable paired tasks with a site, not all 351 tasks (§7).
+  - On the confirmed population, a *practically equivalent* reading is not expected. On its tasks with a site (at most 51), a difference must be about 0.10 for its CI to exclude 0 (table below). *Inconclusive* is an accepted, reported outcome.
+  - Equivalence can be read only on the all-groups rungs, and only if the estimate lies within δ − (half-width) of 0. That is about ±0.016 on the filtered rung and about ±0.032 on the no-filter rung (table below). Those rungs cover the evaluable paired tasks with a site, not all 351 tasks.
+  - Such a reading is always secondary to the confirmed rung (§7). On the no-filter rung this has a second reason: it may contain equivalent mutants, which can never be killed and so lower kill rates.
   - The number of sites is not raised to buy precision: the between-task variance dominates, and more sites per task barely move the half-width.
 - *Measured on freia (2026-12-24;* `scripts/f1_precision_input.py` over `witness/full` with the explicit P verdicts of 10.16, `results_tier2_ext/sites/precision/precision_input.json`*):* per-task W − O differences and the projected 90% half-width of S2 − W at heterogeneity 1× and 12 S2 groups per task:
 
   | population | paired tasks | SD | between | within | half-width | ≤ δ? |
   |---|---|---|---|---|---|---|
-  | historical | 203 | 0.334 | 0.076 | 0.035 | 0.039 | yes |
+  | historical (`precision_r4`, without the 3 tasks whose reference fails P; 203 before) | 202 | 0.334 | 0.076 | 0.035 | 0.039 | yes |
   | supported, historical | 73 | 0.335 | 0.080 | 0.032 | 0.066 | no |
   | primary confirmed | 75 | 0.365 | 0.096 | 0.038 | 0.070 | no (at 6, 12 or 24 groups) |
   | full trace | 82 | 0.321 | 0.065 | 0.038 | 0.059 | only at 24 groups |
   | unresolved counted as survived | 97 | 0.362 | 0.098 | 0.034 | 0.061 | no |
+  | all groups, no filter (`precision_r4`, 2026-12-25) | 345 | 0.283 | 0.048 | 0.032 | 0.025 | yes |
 
   So on the confirmed population a difference must be about 0.08 for its 95% CI to exclude 0, and *practically equivalent* is out of reach. These rows count every paired task, so they overstate the S2 − W task set: tasks without a site drop out. The rows restricted to the tasks with a site follow.
-- *Restricted to the evaluation tasks with an LLMorpheus-kind site* (`f1_precision_input.py --draft`, freia; review point 8): *pending, filled in before adoption.* For each population: the tasks with a site among the paired tasks, their SD and half-width, the largest |estimate| that could still read as equivalent, and the paired tasks without a site with their W − O mean. The draft has 306 of the 351 evaluation tasks with a site.
+- *Restricted to the evaluation tasks with an LLMorpheus-kind site* (measured on freia 2026-12-25; `f1_precision_input.py --draft` on the revised draft `draft_eval_freia_py311_r2.json`, output `results_tier2_ext/sites/precision_r2/precision_input.json`; review point 8). The draft has 306 of the 351 evaluation tasks with a site. Heterogeneity 1× and 12 S2 groups per task, as above:
+
+  | population | paired tasks with a site (of all paired) | SD | half-width | largest \|estimate\| that can read as equivalent | paired tasks without a site (their W − O mean) |
+  |---|---|---|---|---|---|
+  | historical (`precision_r4`) | 169 (of 202) | 0.329 | 0.042 | 0.016 | 33 (−0.129) |
+  | supported, historical | 52 (of 73) | 0.308 | 0.070 | none | 21 (−0.107) |
+  | primary confirmed | 51 (of 75) | 0.377 | 0.086 | none | 24 (−0.127) |
+  | full trace | 58 (of 82) | 0.318 | 0.068 | none | 24 (−0.168) |
+  | unresolved counted as survived | 73 (of 97) | 0.377 | 0.072 | none | 24 (−0.244) |
+  | all groups, no filter (`all_unfiltered`; `precision_r4`, 2026-12-25) | 303 (of 345) | 0.268 | 0.025 | 0.032 | 42 (−0.272) |
+
+  - These task counts are upper bounds: tasks where no S2 option passes the funnel, or no S2 group is confirmed, drop out as well (expected count below).
+  - *Tasks whose reference fails P.* In the coupling run, the reference fails P on csn_263, csn_36 and post_358. §6 leaves such tasks out of the analysis, so `f1_precision_input.py` now leaves out every task whose reference row fails P. The rerun (`precision_r4`, freia 2026-12-25) left out exactly these three.
+    - Before that (`precision_r2`, `precision_r3`), post_358 was a paired task of the historical population, and two of the three were paired tasks of the no-filter population, where their groups took the coupling run's P verdicts.
+    - The historical and no-filter rows in these tables are from `precision_r4`. The other four populations are unchanged, because all three tasks are unsupported.
+  - *Confirmed rung* (`primary`): at most 51 tasks. A difference must be about 0.10 for its 95% CI to exclude 0 (0.086 × 1.96 / 1.645). *Practically equivalent* is out of reach; *inconclusive* is the likely reading unless the procedures differ by about 0.10 or more.
+  - *Filtered all-groups rung* (`historical`): at most 169 tasks. *Practically equivalent* needs the estimate within ±0.016 of 0.
+  - *No-filter all-groups rung* (`all_unfiltered`, every group with a verdict, whatever its historical equivalence verdict): at most 303 tasks, half-width 0.025. *Practically equivalent* needs the estimate within ±0.032 of 0. The rung may contain equivalent mutants, so it stays secondary.
+- *Selection, within each population* (review point 7; freia 2026-12-25, `results_tier2_ext/sites/precision_r4/precision_input.json`, tasks whose reference fails P left out): the equal-task-weight W − O mean of the paired tasks with a site and of those without one, and their difference with a 95% bootstrap CI (tasks resampled within each set, B = 2,000, seed 20261224). Each population is compared with itself, never with −0.230.
+
+  | population | all paired: tasks, W − O | with a site: tasks, W − O | without a site: tasks, W − O | with − without (95% CI) |
+  |---|---|---|---|---|
+  | historical | 202, −0.188 | 169, −0.200 | 33, −0.129 | −0.071 (−0.197, 0.061) |
+  | supported, historical | 73, −0.192 | 52, −0.226 | 21, −0.107 | −0.120 (−0.300, 0.062) |
+  | primary confirmed | 75, −0.240 | 51, −0.293 | 24, −0.127 | **−0.166 (−0.319, −0.010)** |
+  | full trace | 82, −0.246 | 58, −0.278 | 24, −0.168 | −0.110 (−0.260, 0.041) |
+  | unresolved counted as survived | 97, −0.287 | 73, −0.300 | 24, −0.244 | −0.056 (−0.201, 0.098) |
+  | all groups, no filter | 345, −0.246 | 303, −0.243 | 42, −0.272 | 0.029 (−0.088, 0.151) |
+
+  - The laptop recomputation from the stored RQ1 data, without post_358, gives the same historical row.
+  - *What the table shows:* in five of the six populations, the W − O gap is larger on the tasks with a site. Only in the confirmed population does the 95% CI of the difference exclude 0: −0.293 with a site against −0.127 without, a difference of −0.166 (−0.319, −0.010). In the no-filter population the sign is reversed (+0.029), and the CI contains 0.
+  - The populations overlap, and the six intervals are not corrected for multiple comparisons.
+  - So the primary S2 − W is measured on tasks where the historical W − O gap is larger than on the 75 confirmed paired tasks as a whole (−0.240 there). The primary result is not generalised to tasks without a site.
+  - The earlier claims are withdrawn: plan P1's "selection effect" (it rested on the rough site count, §7) and the first revision's "the selection does not run in one direction".
 - *Expected primary task count (after the pilot, before the freeze):*
   - Inputs from the pilot: per model, the share q_m of S2 units with an ok option; and the share c of S2 groups confirmed on the supported development tasks. If there are fewer than 20 such groups, c is the historical whole-source share, and this is stated.
   - Expected primary tasks: Σ_t [1 − Π_m (1 − q_m·c)^k_t] over the paired confirmed tasks with a site, where k_t = min(S, primary sites of t). The script also gives the projected half-width at that number (`f1_precision_input.py --site-yield … --confirm-share … --s …`).
   - Both go into the freeze entry, with the decision to run. They use yield and confirmation only, no kill outcome, and they never choose S (the coverage rule does).
-  - The full run does not stand or fall with the primary alone: S1 − S2 paired by site (within-site pairing removes the between-task variance) and the all-groups rungs are informative on their own. The projection fixes in advance how precise the primary can be.
+  - The full run does not stand or fall with the primary alone. S1 − S2 paired by site and the all-groups rungs carry information of their own. Pairing within sites is expected to reduce the between-task variance in S1 − S2, but the precision of S1 − S2 is not projected here. The projection fixes in advance how precise the primary can be.
 - *Coverage rule for S* (yield only; no kill rate is looked at): the smallest S ∈ {6, 9, 12} such that, in the pilot, at least 90% of the development tasks with a site have ≥2 distinct ok S2 groups for every model.
+  - If no S in {6, 9, 12} meets the rule, S = 12, and the coverage reached at S = 12 is reported in the freeze entry (`run_site_mutation.py summary`: `coverage_rule_met`, `coverage_at_chosen_S`).
 
 #### 9. Wording
 - S2 − W is reported as "the gap under procedure 2 against procedure 1". The procedures differ in:
@@ -2540,9 +2614,9 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
    - analysis tested on fake data; the P-verdict reader tested on the benchmark's real result types;
    - architecture test;
    - isolation diff check.
-   - After the revision of §12, the freia drafts are rebuilt with the revised code and compared again (on the laptop the site lists are unchanged).
+   - After the revision of §12, the freia drafts were rebuilt with the revised code (2026-12-25): eval 351 tasks `be533845…cef48`, dev 24 tasks `bfa05176…84b99e6`, the same hashes as the laptop (Python 3.12) and as before the revision. 68 Feature 1 tests pass on freia. *G3a passed.*
 2. *Adoption of this section by the author.*
-3. *Development pilot* (24 tasks; draws with S = 12; gemma first, then the two vLLM models).
+3. *Development pilot* (24 tasks; draws with S = 12): gemma first; the two vLLM models only after the author's OK on the gemma report (§4).
    - *G3b:*
      - 0 scope violations among ok mutants (re-checked on the stored code);
      - every unit has an answer or a recorded transport reason;
@@ -2550,12 +2624,14 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
      - 30 seeded ok mutants checked by hand by the author (a single-site edit, as intended);
      - joint-evaluation dry run: a P verdict or reason for every group, witness replays on the 5 supported development tasks, and two runs giving identical results;
      - cost per model.
-4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S, prompt hashes, the confirmed SD and n, the expected primary task count and its half-width (§8), the decision to run, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
+4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S with the coverage reached (§8), prompt hashes, the confirmed SD and n, the expected primary task count and its half-width (§8), the decision to run, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
 
 #### 11. What may change after the pilot
-Only parsing and format (extraction, encoding, the runner), and the choice of S by §8. The prompts, kinds, draws, funnel, endpoints and δ are fixed now.
+Only parsing and format (extraction, encoding, the runner), the choice of S by §8, and the pilot ceiling by the author's decision when it is reached (§4). The prompts, kinds, draws, funnel, endpoints and δ are fixed now.
 
-#### 12. Revisions after the review of 2026-12-24 (before adoption; no model call had been made)
+#### 12. Revisions before adoption (no model call had been made)
+
+**12.1 After the review of 2026-12-24**
 1. *S1 vs S2:* the arms had different system prompts, so S1 − S2 compared two prompt packages. Now both use LLMorpheus's system prompt and only the instruction paragraph differs (§3). S2's prompt hash changed; S1's did not.
 2. *Line rule:* "end line − start line ≤ 1" admitted a call over two lines while the text said "one line". Now one physical line for the site and its call (§1). On this corpus no site changes.
 3. *Populations:* "all-task population" is replaced by the evaluable paired tasks of each rung (§7). Rows restricted to the tasks with a site are added to §8.
@@ -2565,3 +2641,24 @@ Only parsing and format (extraction, encoding, the runner), and the choice of S 
 7. *Wording:* S1 is an LLMorpheus-style prompt replication, adapted to Python and the RQ1 model settings (§3, §9).
 8. *Expected task count:* the restricted precision rows (before adoption) and the expected primary task count from the pilot yield (before the freeze) are added (§8).
 - Found while checking these points: the joint-evaluation script read a test-outcome field that the benchmark's result objects do not have, so every P verdict would have failed on freia. Its test used a fake with the same wrong field. It also treated a single timed-out test as missing, against 10.16. Both are fixed, and the test now uses the real result types.
+
+**12.2 After the review of 2026-12-25** (δ = 0.0575 confirmed by the author, with the reading at 0.046 printed beside it)
+1. *S fallback:* if no S in {6, 9, 12} meets the coverage rule, S = 12 and the coverage reached is reported (§8; `run_site_mutation.py summary`).
+2. *Reading:* "different but small" is added, and the readings are checked in the order of 10.17 §20 (§7; `analyze_rq1_sites.reading`, as `analyze_rq5.reading`).
+3. *Headline and ladder:* the confirmed rung is always the headline, and another rung's reading never replaces it. A rung shows a direction only if its 95% CI excludes 0; "agree in direction" means no two rungs show opposite directions (§7; `analyze_rq1_sites.ladder`).
+4. *Secondary comparisons:* the population and the unit of each of the four are stated, S1 − S2 paired by site in full (§7).
+5. *Pilot ceiling:* the expected cost of the development pilot is stated (§4; `scripts/f1_pilot_cost.py`). It reaches the ceiling if about a quarter of attempts need a retry. What happens at the ceiling is fixed: hard limits, stop, a pilot entry, and the author decides (§4; `run_site_mutation.py --token-budget`).
+6. *−0.101 vs −0.129:* the difference came from the rough site count of the planning check (31 tasks without a site, against 33 from the enumerator), not from 10.16, which leaves the historical rows unchanged. The wrong attribution of 12.1 is withdrawn (§7).
+7. *Selection:* each population now compares its tasks with and without a site, with a CI for the difference (§8). Only in the confirmed population does the CI exclude 0: −0.293 with a site against −0.127 without, a difference of −0.166 (CI −0.319 to −0.010). The claim that the selection "does not run in one direction" is withdrawn.
+8. *S1 − S2 precision:* within-site pairing "is expected to reduce" the between-task variance; the precision of S1 − S2 is not projected (§8).
+9. *No-filter rung:* the bound of 170 tasks holds for the filtered rung only. The no-filter rung is now measured: at most 305 tasks (303 after the exclusion of 12.3), half-width 0.025, equivalence only within ±0.032 (§8; `f1_precision_input.py`, population `all_unfiltered`).
+10. *δ:* described as a pre-specified threshold for practical interpretation, not a statistically derived or uniquely correct margin; its only stated reason is the one in §7.
+11. *Found while checking:* −0.230 is a pooled gap, while the primary is task-weighted (−0.240 on the same 75 tasks). δ is unchanged; the difference in scale is stated (§7).
+
+**12.3 After the author's decisions of 2026-12-25** (on the `precision_r3` numbers)
+1. *Pilot ceiling:* raised to at most 30 GPU-hours and 3.5M gemma tokens, a decision about cost only, made before any data. It covers the bound (§4).
+2. *Pilot order:* gemma first. Then a report of the attempts per unit and the updated GPU forecast, with no kill rate. The vLLM jobs start only after the author's OK, with `--exclude kuat2`, and only when no RQ5 GPU job is waiting or running (§4, §10; `f1_pilot_cost.py --attempts`).
+3. *Selection claim:* in five of six populations the gap is larger on tasks with a site; only in the confirmed one does the CI exclude 0. The populations overlap, and the intervals are not corrected for multiple comparisons. The primary is not generalised to tasks without a site (§8).
+4. *No-filter rung:* equivalence is possible only within ±0.032, and the rung stays secondary because it may contain equivalent mutants (§8).
+5. *Tasks whose reference fails P:* csn_263, csn_36 and post_358 were still in the historical and no-filter populations of `precision_r3`. The precision script now leaves them out, as §6 does. The rerun (`precision_r4`) changed only those two rows: historical 202 paired tasks (169 with a site), no filter 345 (303), with the same readings (§8).
+6. *δ:* stays 0.0575. The −0.17 to −0.29 range refers to the pooled gap of −0.230; on the primary tasks with a site, the mean per-task gap is −0.293 (§7).

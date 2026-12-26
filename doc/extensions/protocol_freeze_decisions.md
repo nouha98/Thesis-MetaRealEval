@@ -2682,3 +2682,25 @@ Only parsing and format (extraction, encoding, the runner), the choice of S by �
   2. Only a call without an answer is redone: a timeout, a connection error, HTTP 408, 409, 429 or 5xx, or the client's transport failure after its own retries. This is the definition in §4. The code had redone every error. A request that the client or the gateway refuses (missing credentials, HTTP 400, 401, 403, 404) now stops the run with exit code 5, and the units already written are kept.
   - Tests: refused and transport errors are told apart; a refused request is not redone and stops the run with nothing written; the run does not start without credentials.
 - The pilot is then resubmitted with the same command, seeds and token budget.
+
+**2026-12-26: gemma development pilot (job 5760467, code 336e993).** Step 2 of the pilot order (§4). No test was run, and no kill rate was computed or looked at.
+- *Run:* a CPU job of 34 min with exit code 0. All 616 units were written (308 per arm), none is missing, and none of the 644 calls needed a redo. No RQ5 gemma job was queued at submission.
+- *Tokens:* 849,936, which is 24% of the 3.5M budget. Per call: 1,049 prompt and 271 completion tokens, 1,320 in all. §4 estimated 1,034 + 341 = 1,376.
+- *Attempts per unit and units with an ok option:*
+
+  | arm | units | attempts per unit | units with an ok option |
+  |---|---|---|---|
+  | S1 | 308 | 1.019 | 307 (99.7%) |
+  | S2 | 308 | 1.071 | 303 (98.4%) |
+  | both | 616 | 1.045 | 610 (99.0%) |
+
+- *Funnel* (every option of every attempt; three options per attempt in both arms; no option spanned two lines):
+
+  | arm | options | ok | scope | syntax | identical | denied |
+  |---|---|---|---|---|---|---|
+  | S1 | 942 | 824 (87.5%) | 89 (9.4%) | 25 (2.7%) | 3 | 1 |
+  | S2 | 990 | 817 (82.5%) | 111 (11.2%) | 47 (4.7%) | 15 | 0 |
+
+- *Updated forecast* (`f1_pilot_cost.py --attempts 1.045`): qwen38 2.86M tokens and 5.5 GPU-hours, qwen36 4.87M tokens and 2.8 GPU-hours. Together 8.3 of the 30 GPU-hours. This assumes that the qwens need as many attempts per unit as gemma, and that they think as long per call as on the whole-class RQ1 prompts. The bound of 4 attempts per unit (28.8 GPU-hours) is still within the ceiling.
+- *Coverage* (yield only; gemma only, so provisional): 23 of the 24 development tasks have a primary site. At S = 6, each of them has at least two distinct ok S2 programs. The rule of §8 needs all three models and is applied at the freeze.
+- *Next:* the qwen38 and qwen36 jobs start only after the author's OK (§4, step 3).

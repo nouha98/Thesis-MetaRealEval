@@ -2670,3 +2670,15 @@ Only parsing and format (extraction, encoding, the runner), the choice of S by �
 3. *Job script for gemma:* `scripts/slurm/f1_site_generate.sh`, a CPU job that refuses to run outside the Feature 1 checkout (§4).
 4. *The gemma report:* `run_site_mutation.py summary` gives the attempts per unit and the share of units with an ok option, per model and arm, and the units still missing (§4).
 5. *Hand check:* the seeded sample of G3b is drawn by `scripts/f1_hand_check.py` (§10).
+
+#### 13. Pilot log (after adoption; dated entries)
+
+**2026-12-26: gemma, first submission (job 5757159). No model call was made.**
+- The job ran 2 h 34 min (16:40 to 19:14) and exited with code 4. All 616 units were reported as "no answer, not written". No tokens were used and no unit file was written.
+- *Cause:* `run_site_mutation.py` did not load the gateway credentials from `.env`, which `run_repair.py` does (`load_dotenv`). Every call therefore failed inside the client before any request was sent ("Missing credentials"). The redo rule of §4 counted each failure as a call without an answer, so each unit was tried five times. This is why the job ran for 2.5 hours.
+- *RQ5:* at submission, no queued job's script named gemma. No RQ5 job started during the run, and the two RQ5 jobs already running (5755136 and 5755137, qwen) use their own vLLM servers, not the gateway. Since no request was sent, the gateway got no load from this job.
+- *Runner fixes* (§11 allows changes to the runner; prompts, draws, funnel and endpoints are unchanged):
+  1. The run loads `.env` as `run_repair.py` does. It refuses to start without `INNKUBE_API_KEY` and `INNKUBE_BASE_URL`. A vLLM job exports its own.
+  2. Only a call without an answer is redone: a timeout, a connection error, HTTP 408, 409, 429 or 5xx, or the client's transport failure after its own retries. This is the definition in §4. The code had redone every error. A request that the client or the gateway refuses (missing credentials, HTTP 400, 401, 403, 404) now stops the run with exit code 5, and the units already written are kept.
+  - Tests: refused and transport errors are told apart; a refused request is not redone and stops the run with nothing written; the run does not start without credentials.
+- The pilot is then resubmitted with the same command, seeds and token budget.

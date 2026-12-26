@@ -89,6 +89,58 @@ def test_no_answer_policy_same_seed_then_one_redraw_then_missing():
     assert len(gone.seeds) == 1 + sc.SAME_SEED_REDOS + sc.REDRAWS
 
 
+def test_transport_errors_are_told_apart_from_refused_requests():
+    import httpx
+    import openai
+    from meta_real_eval.core.llm_client import TransportFailure
+    req = httpx.Request("POST", "http://gateway/v1/chat/completions")
+
+    def status(code):
+        return openai.APIStatusError("x", response=httpx.Response(code, request=req), body=None)
+    assert rsm.is_transport(TransportFailure("no response", []))
+    assert rsm.is_transport(openai.APITimeoutError(request=req)) and rsm.is_transport(openai.APIConnectionError(request=req))
+    assert all(rsm.is_transport(status(c)) for c in (408, 409, 500, 503))
+    assert rsm.is_transport(TimeoutError("408")) and rsm.is_transport(ConnectionError("reset"))
+    assert not rsm.is_transport(openai.OpenAIError("Missing credentials. Please pass an `api_key`"))
+    assert not any(rsm.is_transport(status(c)) for c in (400, 401, 403, 404, 422))
+
+
+def test_a_refused_request_is_not_redone_and_stops_the_run(tmp_path, monkeypatch):
+    """2026-12-26 pilot log: without credentials every call failed in the client and each was redone as
+    'no answer'. A refused request now stops the run at once, and nothing is written."""
+    import openai
+    draft, rec = draft_for(tmp_path)
+
+    class FakeClient:
+        calls = 0
+
+        def __init__(self, llm, cache):
+            pass
+
+        async def complete_detailed(self, model, messages, **kw):
+            FakeClient.calls += 1
+            raise openai.OpenAIError("Missing credentials. Please pass an `api_key`")
+
+    import meta_real_eval.core.llm_client as llm_client
+    monkeypatch.setattr(llm_client, "InnkubeClient", FakeClient)
+    monkeypatch.setattr(rsm, "sources_for", lambda cfg, args, d: {"T": SRC})
+    args = Namespace(draft=draft, out=tmp_path / "pilot", model="m", max_concurrent=1, max_tokens=50, temperature=0.9,
+                     s=6, tasks="all", ungated=True)
+    cfg = SimpleNamespace(extensions=SimpleNamespace(seed=20261112))
+    with pytest.raises(rsm.RequestRefused, match="OpenAIError: Missing credentials"):
+        asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    assert FakeClient.calls <= 2 * len(sc.drawn_site_ids(rec, 6))     # at most one call per unit: no redo
+    assert not list(args.out.rglob("units/**/*.json"))
+
+
+def test_run_refuses_to_start_without_gateway_credentials():
+    with pytest.raises(SystemExit, match="INNKUBE_API_KEY and INNKUBE_BASE_URL not set"):
+        rsm.require_credentials({})
+    with pytest.raises(SystemExit, match="INNKUBE_API_KEY not set"):
+        rsm.require_credentials({"INNKUBE_API_KEY": "", "INNKUBE_BASE_URL": "http://gw"})
+    assert rsm.require_credentials({"INNKUBE_API_KEY": "k", "INNKUBE_BASE_URL": "http://gw"}) is None
+
+
 def test_seeds_differ_by_arm_model_attempt_and_redraw():
     base = sc.request_seed(1, "T", "w", "S1", "m", 1)
     assert base == sc.request_seed(1, "T", "w", "S1", "m", 1)

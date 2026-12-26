@@ -21,6 +21,14 @@ come back from the response cache. The run then exits with code 4 and names the 
 units that still have no file when the pilot ends are reported by ``summary`` as missing
 (transport), by model and arm. No generated code is executed here.
 
+Only a call that got no answer is redone: a timeout, a connection error, HTTP 408/409/429/5xx, or
+the client's ``TransportFailure`` after its own retries (``is_transport``). A request that the
+client or the gateway refuses (missing credentials, HTTP 400/401/403/404, ...) would fail the same
+way on every redo, so the run stops at once and exits with code 5; units already written are kept.
+Credentials come from ``.env`` at the checkout root, as in ``run_repair.py``; a vLLM job exports its
+own. The run refuses to start without ``INNKUBE_API_KEY`` and ``INNKUBE_BASE_URL`` (10.19 pilot log
+of 2026-12-26: the first gemma pilot job loaded no credentials and made no model call).
+
 Pilot ceiling (10.19 §4): ``--token-budget N`` stops the run before a unit would start once the
 model's units in ``--out`` have used N tokens (prompt + completion, cache hits not counted).
 Units already running finish, so the overshoot is at most ``--max-concurrent`` units. Units not
@@ -36,6 +44,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections import Counter, defaultdict
@@ -54,6 +63,29 @@ Ask = Callable[[list, int], Awaitable[tuple[str, dict]]]
 
 class MissingTransport(Exception):
     """A call that got no answer after the redo policy (10.19 §4)."""
+
+
+class RequestRefused(Exception):
+    """A request the client or the gateway refused: redoing it cannot help, so the run stops."""
+
+
+def is_transport(exc: BaseException) -> bool:
+    """True if the call got no answer (redone under 10.19 §4), False if the request was refused."""
+    import openai
+    from meta_real_eval.core.llm_client import TransportFailure
+    if isinstance(exc, (TransportFailure, openai.APIConnectionError, openai.RateLimitError, TimeoutError,
+                        ConnectionError)):
+        return True
+    return isinstance(exc, openai.APIStatusError) and (exc.status_code >= 500 or exc.status_code in (408, 409))
+
+
+def require_credentials(env=None) -> None:
+    """Refuse to start without the gateway settings (a vLLM job exports its own)."""
+    env = os.environ if env is None else env
+    missing = [v for v in ("INNKUBE_API_KEY", "INNKUBE_BASE_URL") if not env.get(v)]
+    if missing:
+        raise SystemExit(f"ERROR: {' and '.join(missing)} not set. The checkout has no .env with them (link the "
+                         "main checkout's .env into this one) and the job did not export them; no call was made.")
 
 
 # ---------------------------------------------------------------------------
@@ -95,8 +127,10 @@ def make_ask(client, model: str, seed: int, task: str, site_id: str, arm: str, m
             try:
                 r = await client.complete_detailed(model, messages, temperature=temperature, max_tokens=max_tokens, n=1,
                                                    seed=s, cache_salt=f"{sc.SEED_TAG}:{task}:{site_id}:{arm}:{attempt}:{redraw}")
-            except Exception as exc:                     # transport: no answer
-                errors.append(f"{type(exc).__name__}: {exc}"[:300])
+            except Exception as exc:
+                if not is_transport(exc):                # refused: every redo would fail the same way
+                    raise RequestRefused(f"{task} {site_id} {arm}: {type(exc).__name__}: {exc}"[:400]) from exc
+                errors.append(f"{type(exc).__name__}: {exc}"[:300])   # transport: no answer
                 continue
             return (r.choices or [""])[0], {"seed": s, "redraw": redraw, "transport_errors": errors,
                                             "seconds": round(time.monotonic() - t0, 1), "usage": r.meta.get("usage"),
@@ -308,8 +342,11 @@ def main(argv=None) -> int:
     elif args.cmd == "run":
         if not args.llm_config or not args.model:
             raise SystemExit("ERROR: run needs --llm-config and --model")
+        from dotenv import load_dotenv
         from meta_real_eval.core.config import Config
         from meta_real_eval.core.provenance import write_run_manifest
+        load_dotenv()                                    # gateway credentials (gemma), as run_repair.py
+        require_credentials()
         llm_cfg = Config.from_yaml(args.llm_config)
         if args.model not in llm_cfg.model_ids():
             raise SystemExit(f"ERROR: {args.model} is not in {args.llm_config}")
@@ -322,7 +359,12 @@ def main(argv=None) -> int:
                                      "redraws": sc.REDRAWS, "token_budget": args.token_budget,
                                      "draft_sha256": sc.sha256(args.draft.read_text(encoding="utf-8"))},
                            argv=sys.argv)
-        res = asyncio.run(run(args, cfg, llm_cfg))
+        try:
+            res = asyncio.run(run(args, cfg, llm_cfg))
+        except RequestRefused as exc:
+            print(f"STOP: a request was refused ({exc}). Redoing it cannot help, so the run stopped; units "
+                  "already written are kept. Fix the cause, then rerun the same command (10.19 §4).", file=sys.stderr)
+            return 5
     elif args.cmd == "summary":
         res = summary(args)
     else:

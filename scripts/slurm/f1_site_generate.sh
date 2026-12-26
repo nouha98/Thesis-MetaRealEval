@@ -11,7 +11,10 @@
 #       --llm-config config/tier2_runs/full_innkube.yaml --model gemma4-31b-it --max-concurrent 4 --token-budget 3500000
 #
 # Exit codes of run_site_mutation.py: 3 = token budget reached (report and ask the author before any rerun);
-# 4 = some units got no answer and were not written (rerun the same command to redo them).
+# 4 = some units got no answer and were not written (rerun the same command to redo them);
+# 5 = a request was refused (e.g. credentials, HTTP 400/401/404): the run stopped, fix the cause before any rerun;
+# 1 with "INNKUBE_API_KEY ... not set": no .env in this checkout; no call was made.
+# The gateway credentials come from .env at the checkout root (link the main checkout's .env into this one).
 #
 #SBATCH --job-name=f1-site-generate
 #SBATCH --cpus-per-task=4

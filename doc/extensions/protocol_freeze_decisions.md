@@ -2347,9 +2347,9 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - *Time limits:* qwen38 24 h (48 GPU-hours), qwen36 12 h (12); probe arm qwen38 2 h (4), qwen36 2 h (2). In total 66 ≤ 80 − 10.95 = 69.05.
   - Before the jobs start, units with a call without an answer are moved aside for every model, so the qwen38 units of replicate 1 are covered before their check.
 
-### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; DRAFT, to be adopted by the author before any model call)
+### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; adopted 2026-12-26, before any model call)
 
-*Status:* draft, revised after two reviews (§12). Nothing has been generated. Plan: rev. 3 (2026-12-24). It is adopted by the author before any model call, the development pilot included. Later changes are dated amendments. 10.12 stays as written.
+*Status:* adopted by the author on 2026-12-26, after the revisions of §12 and before any model call; nothing had been generated. Plan: rev. 3 (2026-12-24). Later changes are dated amendments. 10.12 stays as written.
 
 **Why.** RQ1 found that LLM-written faults are killed less often than operator faults (primary gap −0.230 after 10.16, 75 tasks). All LLM faults so far come from one procedure: the whole class is rewritten and the model chooses where the fault goes. RQ1-S asks whether the conclusion still holds when LLM faults come from a second, published procedure, LLMorpheus (Tip, Bell and Schäfer, TSE 2025), adapted to Python.
 
@@ -2416,7 +2416,8 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 - *A call without an answer* (a transport failure after the client's retries) is not an attempt:
   - it is redone with the same seed, at most 3 times;
   - then once with a re-drawn seed, which is outcome-blind;
-  - then the unit is recorded as missing (transport). Missing units are reported by arm and model.
+  - then the unit is not written, because it is not a model outcome. A later run of the same command redoes it with the same seeds, and answers already received come back from the response cache. This is the rule of RQ5 (10.18 log, 2026-12-24); the run exits with code 4 and names the units.
+  - Drawn units that still have no answer when the pilot ends are reported as missing (transport), by model and arm (`run_site_mutation.py summary`).
 - *Isolation from RQ5* (binding until RQ5 is graded):
   - Feature 1 code lives on its own branch, with a separate freia worktree, and changes no file RQ5 loads (list in the plan);
   - gemma calls run only while no RQ5 gemma job runs, with a client limit of 4;
@@ -2441,8 +2442,8 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - A run that stops at its budget or time limit starts no further pilot job. Units not started are not written, and nothing generated is discarded.
   - The spend, the units done per model and arm, and the funnel are written in a dated pilot entry, and the author is asked. The author decides whether to raise the ceiling, reduce the pilot, or stop. The decision uses yield and cost only, never a kill outcome. Nothing resumes before that decision.
 - *Order of the pilot:*
-  1. gemma first.
-  2. A dated pilot entry then reports the attempts per unit (per arm) and the updated GPU forecast for the two vLLM models (`f1_pilot_cost.py --attempts`, at the attempts per unit measured with gemma). It reports no kill rate.
+  1. gemma first, as a CPU job against the gateway (`scripts/slurm/f1_site_generate.sh`, which runs only from the Feature 1 checkout), with `--token-budget 3500000` and a client limit of 4, while no RQ5 gemma job runs.
+  2. A dated pilot entry then reports the attempts per unit and the share of units with an ok option, per arm (`run_site_mutation.py summary`), and the updated GPU forecast for the two vLLM models (`f1_pilot_cost.py --attempts`, at the attempts per unit measured with gemma). It reports no kill rate.
   3. The vLLM jobs start only after the author's OK. They run with `--exclude kuat2`, and only when no RQ5 GPU job is waiting or running (checked with `squeue` before each submission).
 
 #### 5. Validation funnel and provenance
@@ -2619,9 +2620,9 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
 3. *Development pilot* (24 tasks; draws with S = 12): gemma first; the two vLLM models only after the author's OK on the gemma report (§4).
    - *G3b:*
      - 0 scope violations among ok mutants (re-checked on the stored code);
-     - every unit has an answer or a recorded transport reason;
+     - every drawn unit has a unit file after the reruns, or is reported as missing (transport) by `summary`;
      - complete funnel per model and arm;
-     - 30 seeded ok mutants checked by hand by the author (a single-site edit, as intended);
+     - 30 seeded ok mutants checked by hand by the author (a single-site edit, as intended). The sample is drawn by `scripts/f1_hand_check.py`: one ok option per unit, 30 units spread evenly over model and arm, seed 20261224. The sheet shows no test outcome;
      - joint-evaluation dry run: a P verdict or reason for every group, witness replays on the 5 supported development tasks, and two runs giving identical results;
      - cost per model.
 4. *Freeze* (a dated entry): the evaluation draw `sites_v1.json` (sha256), S with the coverage reached (§8), prompt hashes, the confirmed SD and n, the expected primary task count and its half-width (§8), the decision to run, and the cost ceiling of the full run. The full run starts only after RQ5 is graded and the RQ1–RQ4 results are drafted.
@@ -2662,3 +2663,10 @@ Only parsing and format (extraction, encoding, the runner), the choice of S by �
 4. *No-filter rung:* equivalence is possible only within ±0.032, and the rung stays secondary because it may contain equivalent mutants (§8).
 5. *Tasks whose reference fails P:* csn_263, csn_36 and post_358 were still in the historical and no-filter populations of `precision_r3`. The precision script now leaves them out, as §6 does. The rerun (`precision_r4`) changed only those two rows: historical 202 paired tasks (169 with a site), no filter 345 (303), with the same readings (§8).
 6. *δ:* stays 0.0575. The −0.17 to −0.29 range refers to the pooled gap of −0.230; on the primary tasks with a site, the mean per-task gap is −0.293 (§7).
+
+**12.4 After a review of the whole workflow (2026-12-25)**
+1. *A call without an answer:* the unit is no longer written as "missing". It is not written, and a rerun redoes it with the same seeds, as in RQ5 (10.18). A unit written as missing would have been skipped by every later run, the problem RQ5 had with gemma's gateway timeouts (§4).
+2. *Mixed groups:* a whole-source or operator mutant that is the same program as a site mutant shares its group. Such a group now also gets the kind and spans of its edit; without them, the kind-matched W sensitivity and the enriched comparison would have left it out (§7; `evaluate_fault_populations.group_meta`).
+3. *Job script for gemma:* `scripts/slurm/f1_site_generate.sh`, a CPU job that refuses to run outside the Feature 1 checkout (§4).
+4. *The gemma report:* `run_site_mutation.py summary` gives the attempts per unit and the share of units with an ok option, per model and arm, and the units still missing (§4).
+5. *Hand check:* the seeded sample of G3b is drawn by `scripts/f1_hand_check.py` (§10).

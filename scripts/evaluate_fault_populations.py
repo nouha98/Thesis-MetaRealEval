@@ -164,6 +164,9 @@ def group_meta(gid: str, g: dict, records: dict, reference: str, sites: list[Sit
     else:
         en = edited_nodes(reference, code)
         meta["flags"] = lm.flags_for_tree(*en) if en else None
+    # every group with an operator or whole-source member gets the kind and spans of its edit, also when a site
+    # mutant is the same program (the kind-matched W sensitivity and the enriched comparison read them)
+    if len(site_members) < len(members):
         meta["edit_kind"] = edit_kind(reference, code, sites)
         spans = edit_spans(reference, code)
         meta["edit_spans"] = [list(s) for s in spans] if spans is not None else None

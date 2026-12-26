@@ -239,3 +239,25 @@ def test_compare_runs(tmp_path, capsys):
     p.write_text(json.dumps(doc), encoding="utf-8")
     assert ef.compare(Namespace(a=tmp_path / "a", b=tmp_path / "b")) == 1
     assert "p differs" in capsys.readouterr().out
+
+
+def test_group_meta_gives_edit_kind_to_mixed_groups():
+    """A whole-source (or operator) mutant that is the same program as a site mutant shares its group; the group
+    still gets the kind and spans of the edit, so the kind-matched and enriched comparisons can count it."""
+    from meta_real_eval.rq1 import location_mutator as lm
+    from meta_real_eval.rq1.mutation_sites import enumerate_sites
+    from tests.test_rq1.test_mutation_sites import SRC, box_scope
+    sites = enumerate_sites(SRC, box_scope)
+    w = next(x for x in sites if x.subkind == "while_test")
+    code = lm.validate(SRC, w, "s >= 100")["code"]
+    records = {"W1": {"code": code, "runnable": True},
+               "S1": {"code": code, "runnable": True, "flags": {"unbound_name": [], "unknown_self_attr": []}}}
+    mixed = {"source": "mixed", "sources": ["llm_site", "llm_whole"],
+             "members": [{"record_id": "W1", "source": "llm_whole", "attempt": 1},
+                         {"record_id": "S1", "source": "llm_site", "arm": "S2", "site_id": w.site_id, "kind": "cond",
+                          "attempt": 1, "draws": ["primary"]}]}
+    meta, rep = ef.group_meta("g1", mixed, records, SRC, sites)
+    assert meta["edit_kind"] == "cond" and meta["edit_spans"] and meta["flags"] == records["S1"]["flags"]
+    site_only = {"source": "llm_site", "sources": ["llm_site"], "members": [mixed["members"][1]]}
+    meta2, _ = ef.group_meta("g2", site_only, records, SRC, sites)
+    assert "edit_kind" not in meta2

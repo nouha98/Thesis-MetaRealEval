@@ -125,6 +125,7 @@ def test_summary_coverage_rule_and_export_feed_build_groups(tmp_path):
     res = rsm.summary(Namespace(draft=draft, out=out))
     assert res["coverage_rule"][6] == {"tasks": 1, "qualified": 1, "share": 1.0} and res["chosen_S"] == 6
     assert res["coverage_rule_met"] and res["coverage_at_chosen_S"] == 1.0
+    assert res["attempts"]["a|S2"] == {"units": 2, "attempts_per_unit": 1.0, "share_units_ok": 1.0}
     assert res["funnel"]["a|S2|" + prim[0].kind]["ok"] >= 1
     exp = rsm.export(Namespace(draft=draft, out=out))
     recs = [json.loads(line) for line in Path(exp["file"]).read_text(encoding="utf-8").splitlines()]
@@ -157,19 +158,21 @@ def test_compare_reports_differences(tmp_path, capsys):
     assert "sites differs" in capsys.readouterr().out
 
 
-def test_run_command_with_a_fake_client_writes_units_resumes_and_records_missing(tmp_path, monkeypatch):
+def test_run_command_with_a_fake_client_writes_units_resumes_and_redoes_units_without_an_answer(tmp_path, monkeypatch):
+    """10.19 §4 (as RQ5, 10.18): a unit whose calls get no answer is not written; a rerun redoes it."""
     draft, rec = draft_for(tmp_path)
-    dead = rec["draws"]["primary"][0]                     # every call for this site gets no answer
+    dead = rec["draws"]["primary"][0]                     # every call for this site gets no answer, until healed
 
     class FakeClient:
         calls = 0
+        healed = False
 
         def __init__(self, llm, cache):
             pass
 
         async def complete_detailed(self, model, messages, **kw):
             FakeClient.calls += 1
-            if dead in kw["cache_salt"]:
+            if dead in kw["cache_salt"] and not FakeClient.healed:
                 raise TimeoutError("408")
             return SimpleNamespace(choices=[fenced("None", "0")], meta={"usage": {"prompt_tokens": 3}},
                                    finish_reasons=["stop"])
@@ -182,12 +185,19 @@ def test_run_command_with_a_fake_client_writes_units_resumes_and_records_missing
     cfg = SimpleNamespace(extensions=SimpleNamespace(seed=20261112))
     res = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
     n_units = 2 * len(sc.drawn_site_ids(rec, 6))
-    assert res["units"] == n_units and res["missing_transport"] == 2
-    gone = json.loads(sc.unit_path(args.out, "m", "T", dead, "S1").read_text(encoding="utf-8"))
-    assert gone["status"] == "missing_transport" and gone["attempts"] == []
-    first = FakeClient.calls
+    assert res["units"] == n_units and res["no_answer_not_written"] == 2
+    assert not sc.unit_path(args.out, "m", "T", dead, "S1").exists()           # not written: not a model outcome
+    assert FakeClient.calls >= 2 * (1 + sc.SAME_SEED_REDOS + sc.REDRAWS)        # same seed x4, then one redraw
+    summ = rsm.summary(Namespace(draft=draft, out=args.out, s=6))
+    assert summ["units_missing_transport"] == {"m|S1": 1, "m|S2": 1}
+    FakeClient.healed = True                                                    # the gateway answers again
     again = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
-    assert again["skipped"] == n_units and FakeClient.calls == first          # resume: nothing re-sent
+    assert again["skipped"] == n_units - 2 and "no_answer_not_written" not in again
+    assert json.loads(sc.unit_path(args.out, "m", "T", dead, "S1").read_text(encoding="utf-8"))["status"] in ("ok", "no_ok")
+    first = FakeClient.calls
+    third = asyncio.run(rsm.run(args, cfg, SimpleNamespace(llm=None)))
+    assert third["skipped"] == n_units and FakeClient.calls == first           # resume: nothing re-sent
+    assert rsm.summary(Namespace(draft=draft, out=args.out, s=6))["units_missing_transport"] == {}
 
 
 def test_token_budget_stops_new_units_and_a_later_run_finishes_them(tmp_path, monkeypatch):
@@ -235,3 +245,25 @@ def test_draft_with_other_prompts_is_refused(tmp_path):
     draft.write_text(json.dumps(d), encoding="utf-8")
     with pytest.raises(SystemExit):
         rsm.load_draft(draft)
+
+
+def test_hand_check_sample_is_seeded_stratified_and_shows_no_outcome(tmp_path):
+    import f1_hand_check as hc
+    draft, rec = draft_for(tmp_path)
+    by_id = sc.sites_by_id(rec)
+    out = tmp_path / "pilot"
+    w = while_site()
+    codes = [lm.validate(SRC, w, f"s > {100 + i}")["code"] for i in range(1, 9)]
+    prim = [by_id[i] for i in rec["draws"]["primary"][:4]]
+    for model in ("a", "b"):
+        for arm in ("S1", "S2"):
+            for k, site in enumerate(prim):
+                write_unit(out, model, site, arm, [None, codes[k]])          # first option fails, second is ok
+    rows = hc.ok_options(out)
+    assert len(rows) == 16 and all(r["id"].endswith("-o1") for r in rows)
+    chosen = hc.sample(rows, n=6, seed=1)
+    assert chosen == hc.sample(rows, n=6, seed=1) and len(chosen) == 6
+    strata = {(r["model"], r["arm"]) for r in chosen}
+    assert len(strata) == 4                                                  # 6 // 4 = 1 per stratum, then filled
+    text = hc.sheet(chosen, json.loads(draft.read_text(encoding="utf-8")))
+    assert text.count("## ") == 6 and "killed" not in text.lower() and "passed" not in text.lower()

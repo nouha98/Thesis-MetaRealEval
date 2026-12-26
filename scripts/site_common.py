@@ -99,7 +99,7 @@ def site_fault_records(task: str, units: Iterable[dict], rec: dict) -> list[dict
     """Fault records (``fault_groups.build_groups`` format, source ``llm_site``) of every ok option."""
     out = []
     for u in units:
-        if u.get("status") == "missing_transport":
+        if u.get("status") == "missing_transport":          # units written by the first draft of the runner
             continue
         for a in u["attempts"]:
             for j, r in enumerate(a["results"]):

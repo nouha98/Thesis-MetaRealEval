@@ -14,8 +14,12 @@
 One unit = (task, site, arm, model). Its attempts: send the prompt, parse at most three options,
 validate each (``location_mutator.validate``); stop at the first attempt with an ok option, at
 most 4 attempts, each with its own seed. A call without an answer is not an attempt: it is
-redone with the same seed (at most 3 times), then once with a re-drawn seed, and then the unit
-is written as ``missing_transport``. No generated code is executed here.
+redone with the same seed (at most 3 times), then once with a re-drawn seed. If none of these
+answers, the unit is NOT written (as RQ5, 10.18 log of 2026-12-24): it is not a model outcome, so a
+later run of the same command redoes it with the same seeds, and the answers already received
+come back from the response cache. The run then exits with code 4 and names the units. Drawn
+units that still have no file when the pilot ends are reported by ``summary`` as missing
+(transport), by model and arm. No generated code is executed here.
 
 Pilot ceiling (10.19 §4): ``--token-budget N`` stops the run before a unit would start once the
 model's units in ``--out`` have used N tokens (prompt + completion, cache hits not counted).
@@ -183,8 +187,10 @@ async def run(args, cfg, llm_cfg) -> dict:
                 return "not_started_budget"            # no file: a later run (after the author decides) does it
             try:
                 res = await run_unit(ask, srcs[t], site, arm, reference_tree=rtree)
-            except MissingTransport as exc:
-                res = {"status": "missing_transport", "error": str(exc), "attempts": []}
+            except MissingTransport as exc:            # no file: a rerun redoes it with the same seeds (10.18)
+                print(f"no answer, unit not written (rerun to redo it): {t} {site.site_id} {arm}: {exc}",
+                      file=sys.stderr, flush=True)
+                return "no_answer_not_written"
             spent["tokens"] += unit_tokens(res)
         sc.write_json_atomic(path, {**base, **res})
         return res["status"]
@@ -203,6 +209,10 @@ async def run(args, cfg, llm_cfg) -> dict:
 def iter_units(out: Path, model: str = "*"):
     for f in sorted((out / "units").glob(f"{model}/*/*.json")):
         yield json.loads(f.read_text(encoding="utf-8"))
+
+
+def args_s(args) -> int:
+    return getattr(args, "s", None) or max(sc.S_CHOICES)
 
 
 def summary(args) -> dict:
@@ -242,7 +252,17 @@ def summary(args) -> dict:
     # if no S meets the rule, S = 12 and the coverage reached is reported (10.19 §8)
     met = next((s for s in sc.S_CHOICES if rule[s]["share"] is not None and rule[s]["share"] >= 0.9), None)
     chosen = met if met is not None else max(sc.S_CHOICES)
+    present, per_arm = Counter(), defaultdict(Counter)     # (model, arm) -> units on file; attempts, ok units
+    for (m, a, _k), c in funnel.items():
+        present[(m, a)] += c["units"]
+        per_arm[(m, a)].update({"units": c["units"], "attempts": c["attempts"], "units_ok": c["unit_ok"]})
+    attempts = {f"{m}|{a}": {"units": c["units"], "attempts_per_unit": round(c["attempts"] / c["units"], 3),
+                              "share_units_ok": round(c["units_ok"] / c["units"], 3)}
+                for (m, a), c in sorted(per_arm.items()) if c["units"]}
+    expected = sum(len(sc.drawn_site_ids(rec, args_s(args))) for rec in draft["tasks"].values())
+    missing = {f"{m}|{a}": expected - present[(m, a)] for m in models for a in lm.ARMS if expected - present[(m, a)]}
     res = {"funnel": {f"{m}|{a}|{k}": dict(c) for (m, a, k), c in sorted(funnel.items())},
+           "units_expected_per_model_arm": expected, "units_missing_transport": missing, "attempts": attempts,
            "tokens": dict(tokens), "tokens_spent_no_cache": dict(spent), "coverage_rule": rule,
            "coverage_rule_met": met is not None, "chosen_S": chosen, "coverage_at_chosen_S": rule[chosen]["share"],
            "models": models}
@@ -312,6 +332,10 @@ def main(argv=None) -> int:
         print(f"STOP: token budget {args.token_budget} reached; {res['not_started_budget']} units not started. "
               "Report the spend and ask the author before any further run (10.19 §4).", file=sys.stderr)
         return 3
+    if args.cmd == "run" and res.get("no_answer_not_written"):
+        print(f"{res['no_answer_not_written']} units got no answer and were not written; rerun the same command "
+              "to redo them (10.19 §4).", file=sys.stderr)
+        return 4
     return 0
 
 

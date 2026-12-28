@@ -142,7 +142,13 @@ uses all of its calls, does not, even with fewer runs and one fault per task. Af
 any call on an evaluation task, we therefore fixed a rule that measures instead of forecasting: the
 three runs are made one after another, the next one starts only if the cost measured so far leaves room
 for it, and every job has a time limit that keeps the total within the limit. If the third run does not
-fit, two runs are used, which still meets the precision target. Further checks look at the answers' quality and at how the test
+fit, two runs are used, which still meets the precision target. In the main run all three runs fitted.
+Together with the 30 instances of the impossible-test check and one run of the separate group of faults
+with a single failing test, the runs used 46 of the 80 GPU-hours and 7.2 of the 15 million tokens. One
+model ran on two A100 GPUs instead of the H200 GPUs of the pilot, because the only H200 node did not keep
+jobs on their own GPUs; prompts, seeds and sampling settings stayed the same.
+% Numbers: decisions 10.18 log (2026-12-28): 36.78 + 9.00 + 0.49 GPU-h; gemma 5.33M + 1.85M tokens.
+Further checks look at the answers' quality and at how the test
 split affects the result: answers that pass V but fail P (overfitting), instances whose held-out tests
 add information beyond V, faults that the repairing model wrote itself, and tasks that the models may
 have seen during training.

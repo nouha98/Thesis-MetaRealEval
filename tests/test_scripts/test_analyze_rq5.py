@@ -159,3 +159,36 @@ def test_descriptive_curves_and_single_tier(data):
     assert d["baselines"] == {"instances": 3, "noop_fails_v": 3, "noop_fails_p": 3, "revert_passes_all": 3}
     assert d["single_tier"]["A"]["plausible_v"]["n"] == 1 and "C" in d["arms"]
     assert d["process"]["A"]["format_errors"] == 0 and d["cost"]["m1"]["calls_shared"] == 6          # cost counts every unit run, single tier too
+
+
+def test_single_tier_from_its_own_folder(tmp_path):
+    a1, s3 = inst("T1", "a"), inst("T3", "a", tier="single")
+    out, manifest = write(tmp_path / "m", [a1, s3], [(a1, "m1", 0, "R", "F", False, 2, 5)])
+    sout, _ = write(tmp_path / "s", [a1, s3], [(s3, "m1", 0, "R", "F", False, 2, 5)])
+    res = an.analyse(out, manifest, single_out=sout)
+    assert res["endpoints"]["primary"]["n_units"] == 1                  # never pooled with the main tier
+    assert res["descriptive"]["single_tier"]["A"]["plausible_v"]["n"] == 1
+    assert res["descriptive"]["baselines"]["instances"] == 1
+    assert any("Single-killer tier" in line for line in an.report_lines(res))
+    with pytest.raises(SystemExit):
+        an.analyse(out, manifest, single_out=out)                       # the single folder holds that tier only
+
+
+def test_rq2_stored_baseline():
+    i1 = {**inst("T1", "a"), "v_tests": ["t1"], "p_tests": ["t2", "t3"]}
+    i2 = {**inst("T2", "a"), "v_tests": ["t1"], "p_tests": ["t2"]}
+    valid = {"T1": {"t1": "valid_behavioural", "t2": "valid_behavioural", "t3": "valid_exception_oracle"},
+             "T2": {"t1": "valid_behavioural", "t2": "valid_behavioural"}}
+    ok, exc = "ordinary_pass", "expected_exception"
+    mem = lambda model, rel="original": {"relation": rel, "model": model, "index": 0}  # noqa: E731
+    sols = {"T1": [{"p_outcomes": {"t1": ok, "t2": ok, "t3": exc}, "members": [mem("m1"), mem("m1"), mem("m1", "persona")]},
+                   {"p_outcomes": {"t1": ok, "t2": ok, "t3": "failed"}, "members": [mem("m1"), mem("m2")]},
+                   {"p_outcomes": None, "members": [mem("m2")]}],
+            "T2": [{"p_outcomes": {"t1": "failed", "t2": ok}, "members": [mem("m1")]}]}
+    r = an.rq2_baseline([i1, i2], sols, valid)
+    # T1: m1 3 completions (V 3, V and P 2), m2 1 (V 1, P 0); T2: m1 1 (V 0)
+    assert r["completions_by_model"] == {"m1": 4, "m2": 1} and r["completions_without_outcome"] == 1
+    assert r["by_model"]["m1"]["restoration"] == {"task_weighted": pytest.approx((2 / 3 + 0) / 2), "k": 2, "n": 4}
+    assert r["all"]["plausible_v"]["task_weighted"] == pytest.approx(((1 + 1) / 2 + 0) / 2)
+    assert r["all"]["restoration"]["task_weighted"] == pytest.approx(((2 / 3 + 0) / 2 + 0) / 2)
+    assert an.rq2_baseline([i1], {}, valid)["tasks_without_coupling_record"] == ["T1"]

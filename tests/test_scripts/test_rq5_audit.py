@@ -1,0 +1,83 @@
+"""RQ5 blind audit sampler (decisions 10.17 §7; 10.18 log, 2026-12-28): pool, strata, keyed draw, blind packet,
+label scoring."""
+
+import csv
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import rq5_audit as au  # noqa: E402
+
+
+def grade(rest, exact=False, missing=False):
+    return {"restoration": rest, "exact": exact, "missing": missing}
+
+
+def write_graded(tmp_path, n_pass=40, n_fail=5):
+    """One task, main-tier instances; A and B submit distinct codes except where both submit the same one."""
+    out = tmp_path / "out"
+    (out / "graded").mkdir(parents=True)
+    insts, units, grades = [], [], {}
+    for j in range(n_pass + n_fail):
+        iid = f"T/g{j}"
+        insts.append({"instance_id": iid, "task": "T", "group_id": f"g{j}", "tier": "main"})
+        grades[f"{iid}|p"] = grade(j < n_pass)
+        grades[f"{iid}|x"] = grade(True, exact=True)                       # exact restoration: never sampled
+        units.append({"kind": "AB", "model": "m1", "run": 0, "instance_id": iid, "file": f"f{j}",
+                      "submissions": {"A": f"{iid}|p", "B": f"{iid}|p"}})  # same code from both arms: one item
+        units.append({"kind": "AB", "model": "m2", "run": 0, "instance_id": iid, "file": f"h{j}",
+                      "submissions": {"A": f"{iid}|x", "B": None}})
+    insts.append({"instance_id": "S/g", "task": "S", "group_id": "g", "tier": "single"})
+    grades["S/g|p"] = grade(False)
+    units.append({"kind": "AB", "model": "m1", "run": 0, "instance_id": "S/g", "file": "s",
+                  "submissions": {"A": "S/g|p", "B": "S/g|p"}})
+    grades["T/g0|m"] = grade(False, missing=True)
+    units.append({"kind": "AB", "model": "m3", "run": 0, "instance_id": "T/g0", "file": "m",
+                  "submissions": {"A": "T/g0|m", "B": "T/g0|m"}})
+    (out / "graded" / "T.json").write_text(json.dumps({"task": "T", "units": units, "grades": grades}), encoding="utf-8")
+    return out, {"instances": insts}
+
+
+def test_pool_and_draw(tmp_path):
+    out, man = write_graded(tmp_path)
+    items = au.pool(out, man)
+    assert len(items) == 45 + 45                                   # p and x per instance; single tier, missing out
+    first = next(i for i in items if i["grade_key"] == "T/g1|p")
+    assert {u["arm"] for u in first["units"]} == {"A", "B"}       # one distinct code, both arms listed in the key
+    chosen = au.draw(items)
+    assert sum(i["stratum"] == "pass" for i in chosen) == 30 and sum(i["stratum"] == "fail" for i in chosen) == 5
+    assert not any(i["exact"] for i in chosen)
+    assert [i["item"] for i in chosen] == [f"Q{j:02d}" for j in range(1, 36)]
+    assert au.draw(items) == chosen                               # keyed: the same draw every time
+    assert [i["stratum"] for i in chosen] != sorted(i["stratum"] for i in chosen)   # strata are mixed
+
+
+def test_packet_is_blind(tmp_path):
+    out, man = write_graded(tmp_path, n_pass=3, n_fail=2)
+    chosen = au.draw(au.pool(out, man))
+    ref, bug, sub = "def f():\n    return 1\n", "def f():\n    return 2\n", "def f():\n    return 1 + 0\n"
+    text = au.packet(chosen, lambda i: sub, lambda t: ref, lambda iid: bug)
+    for word in ("pass", "fail", "arm", "m1", "m2", "restoration", "G_hidden", "verdict"):
+        assert word not in text.lower().replace("passes", ""), word
+    assert "-    return 1" in text and "+    return 2" in text and "+    return 1 + 0" in text
+
+
+def test_score(tmp_path):
+    out, man = write_graded(tmp_path, n_pass=3, n_fail=2)
+    chosen = au.draw(au.pool(out, man))
+    d = out / "audit"
+    d.mkdir()
+    (d / "key.json").write_text(json.dumps({"items": chosen}), encoding="utf-8")
+    rows = [[i["item"], "equivalent" if i["stratum"] == "pass" else "fault_left", ""] for i in chosen]
+    with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([["item", "label", "note"], *rows[:-1], [rows[-1][0], "", ""]])
+    with pytest.raises(SystemExit):
+        au.score(out)                                             # every item needs a valid label
+    with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([["item", "label", "note"], *rows])
+    res = au.score(out)
+    assert res["pass"]["equivalent"] == res["pass"]["n"] and res["fail"]["fault_left"] == res["fail"]["n"] == 2

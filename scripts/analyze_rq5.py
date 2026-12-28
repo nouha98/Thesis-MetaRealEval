@@ -1,6 +1,7 @@
 """RQ5 analysis (decisions 10.17 §8, §20): the endpoints, after the submissions are frozen and graded.
 
-    python scripts/analyze_rq5.py --out results_tier2_ext/rq5/main --manifest <frozen repair_instances_v1.json>
+    python scripts/analyze_rq5.py --out results_tier2_ext/rq5/main --manifest <frozen repair_instances_v1.json> \
+        [--single-out results_tier2_ext/rq5/single] [--coupling results_tier2_ext/coupling/full_v2]
 
 Reads <out>/graded/*.json, the unit files <out>/runs/... and the manifest; runs no code. Writes
 <out>/analysis/rq5_analysis.{json,md}.
@@ -27,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_repair_instances import SUCCESS, strings_succeed  # noqa: E402
 from grade_repair import call_tokens  # noqa: E402
 
 from meta_real_eval.analysis.statistics import holm, wilcoxon_test  # noqa: E402
@@ -284,6 +286,54 @@ def descriptive(ab: list, cs: list, base: list) -> dict:
     return out
 
 
+def rq2_baseline(insts: list[dict], solutions: dict, valid: dict) -> dict:
+    """§7, stored RQ2 completions (10.18 log, 2026-12-28): every completion of the unperturbed RQ2 prompt (relation
+    "original"; arm C extends that prompt with the V tests), scored on each main-tier instance's V and P subsets
+    from the coupling run's outcome strings. Approximate, as in `p_informative`: one whole-suite run, and a wrong
+    exception type is invisible. One completion is one try, with no feedback and no selection. Weighted as §8 with
+    the share per (instance, model) in place of a run."""
+    rows, n_out, no_outcome, absent = [], Counter(), 0, sorted({i["task"] for i in insts} - set(solutions))
+    for i in insts:
+        cnt = defaultdict(lambda: [0, 0, 0])                                      # model: completions, V, V and P
+        for s in solutions.get(i["task"], []):
+            outs = s.get("p_outcomes")
+            for mem in s["members"]:
+                if mem["relation"] != "original":
+                    continue
+                v = strings_succeed(outs, valid[i["task"]], i["v_tests"]) if outs else None
+                p = strings_succeed(outs, valid[i["task"]], i["p_tests"]) if outs else None
+                if v is None or p is None:
+                    no_outcome += 1
+                    continue
+                c = cnt[mem["model"]]
+                c[0], c[1], c[2] = c[0] + 1, c[1] + v, c[2] + (v and p)
+        for m, (n, kv, kr) in cnt.items():
+            n_out[m] += n
+            rows.append({"task": i["task"], "model": m, "instance": i["instance_id"], "v": kv / n, "rest": kr / n,
+                         "kv": kv, "kr": kr, "n": n})
+
+    def rate(sel, key):
+        tm = task_means(sel, lambda r: r[key])
+        return {"task_weighted": st.mean(tm.values()) if tm else None, "k": sum(r["k" + key[0]] for r in sel),
+                "n": sum(r["n"] for r in sel)}
+    models = sorted({r["model"] for r in rows})
+    return {"all": {"plausible_v": rate(rows, "v"), "restoration": rate(rows, "rest")},
+            "by_model": {m: {"plausible_v": rate([r for r in rows if r["model"] == m], "v"),
+                             "restoration": rate([r for r in rows if r["model"] == m], "rest")} for m in models},
+            "instances": len({r["instance"] for r in rows}), "completions_by_model": dict(n_out),
+            "completions_without_outcome": no_outcome, "tasks_without_coupling_record": absent}
+
+
+def load_rq2_solutions(coupling: Path, tasks: set) -> dict:
+    out = {}
+    for lab in sorted(tasks):
+        f = coupling / lab / "detection.json"
+        if f.is_file():
+            det = json.loads(f.read_text(encoding="utf-8"))
+            out[lab] = [p for p in det.get("programs", []) if p.get("kind") == "solution"]
+    return out
+
+
 def _group(rows, f) -> dict:
     g = defaultdict(list)
     for r in rows:
@@ -336,21 +386,59 @@ def report_lines(res: dict) -> list[str]:
     lines += ["", f"Baselines (main): no-op fails V {b['noop_fails_v']}/{b['instances']}, fails P "
                   f"{b['noop_fails_p']}/{b['instances']}; revert passes V, P, G with no D divergence "
                   f"{b['revert_passes_all']}/{b['instances']}."]
+    q = res["descriptive"].get("rq2_stored")
+    if q:
+        r = lambda v: f"{_fmt(v['task_weighted'])} ({v['k']}/{v['n']})"  # noqa: E731
+        lines += ["", "## Stored RQ2 completions (one try each, outcome strings; descriptive)", "",
+                  "| models | plausible (V) | restoration |", "|---|---|---|",
+                  f"| all | {r(q['all']['plausible_v'])} | {r(q['all']['restoration'])} |"]
+        lines += [f"| {m} | {r(v['plausible_v'])} | {r(v['restoration'])} |" for m, v in q["by_model"].items()]
+    s = res["descriptive"].get("single_tier")
+    if s:
+        lines += ["", "## Single-killer tier (descriptive, never pooled)", "",
+                  "| arm | plausible (V) | V∧P∧G (G-strong) | exact |", "|---|---|---|---|"]
+        for a, v in s.items():
+            r = lambda m: f"{_fmt(v[m]['task_weighted'])} ({v[m]['k']}/{v[m]['n']})"  # noqa: E731
+            lines.append(f"| {a} | {r('plausible_v')} | {r('full_on_g_strong')} | {r('exact_restoration')} |")
     return lines
 
 
-def analyse(out: Path, manifest: dict) -> dict:
+def analyse(out: Path, manifest: dict, single_out: Path | None = None, rq2: tuple | None = None) -> dict:
+    """single_out: the single-killer tier's own folder (10.18), added to the descriptive part only.
+    rq2: (solutions by task, validity by task) for the stored-RQ2 baseline."""
     ab, cs, base = load(out, manifest)
+    if single_out is not None:
+        sab, scs, sbase = load(single_out, manifest)
+        if any(r["inst"]["tier"] != "single" for r in sab + scs + sbase):
+            raise SystemExit(f"ERROR: {single_out} holds instances outside the single-killer tier")
+        ab, base = ab + sab, base + sbase
+    desc = descriptive(ab, cs, base)
+    if rq2 is not None:
+        main_insts = [i for i in manifest["instances"] if i["tier"] == "main" and not i["excluded_size"]]
+        desc["rq2_stored"] = rq2_baseline(main_insts, *rq2)
     return {"settings": {"seed": SEED, "n_boot": N_BOOT, "delta": DELTA}, "endpoints": endpoints(ab, cs),
-            "sensitivities": sensitivities(ab), "descriptive": descriptive(ab, cs, base)}
+            "sensitivities": sensitivities(ab), "descriptive": desc}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--manifest", type=Path, required=True)
+    ap.add_argument("--single-out", type=Path, help="graded single-killer tier folder (results_tier2_ext/rq5/single)")
+    ap.add_argument("--coupling", type=Path, help="coupling run with detection.json per task (full_v2), for the "
+                                                  "stored-RQ2 baseline; needs the gate manifest (freia)")
+    ap.add_argument("--config", type=Path, default=Path("config/tier2_extensions.yaml"))
     args = ap.parse_args(argv)
-    res = analyse(args.out, json.loads(args.manifest.read_text(encoding="utf-8")))
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    rq2 = None
+    if args.coupling is not None:
+        import ext_common as ec
+        tasks, _ = ec.load_tasks(ec.load_ext_config(args.config), ungated=False)
+        labels = {i["task"] for i in manifest["instances"] if i["tier"] == "main" and not i["excluded_size"]}
+        valid = {lab: {n: v["validity"] for n, v in tasks[lab].meta["tests"].items() if v["validity"] in SUCCESS}
+                 for lab in labels}
+        rq2 = (load_rq2_solutions(args.coupling, labels), valid)
+    res = analyse(args.out, manifest, args.single_out, rq2)
     d = args.out / "analysis"
     d.mkdir(exist_ok=True)
     (d / "rq5_analysis.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")

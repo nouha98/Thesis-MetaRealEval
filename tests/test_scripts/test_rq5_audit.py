@@ -124,3 +124,21 @@ def test_flagged_set(tmp_path):
     assert [i["grade_key"] for i in sorted(got, key=lambda i: i["grade_key"])] == ["T/g1|p", "T/g2|p"]  # flagged fail out
     assert {i["item"] for i in got} == {"F01", "F02"} and {i["stratum"] for i in got} == {"flagged"}
     assert au.set_dir(out, "flagged") == out / "audit" / "flagged"
+
+
+def test_score_flagged_compares_items_in_both_sets(tmp_path):
+    out, man = write_graded(tmp_path, n_pass=5, n_fail=2)
+    items = au.pool(out, man)
+    chosen, flagged = au.draw(items), au.draw_flagged(items)
+    d, f = out / "audit", out / "audit" / "flagged"
+    f.mkdir(parents=True)
+    (d / "key.json").write_text(json.dumps({"items": chosen}), encoding="utf-8")
+    (f / "key.json").write_text(json.dumps({"items": flagged}), encoding="utf-8")
+    for path, xs, lab in ((d, chosen, "equivalent"), (f, flagged, "regression")):
+        with open(path / "labels.csv", "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh).writerows([["item", "label", "note"], *[[i["item"], lab, ""] for i in xs]])
+    res = au.score(f)
+    assert res["flagged"]["n"] == 2 and res["flagged"]["regression"] == 2
+    both = {i["grade_key"] for i in chosen} & {i["grade_key"] for i in flagged}
+    assert len(res["also_in_audit_sample"]) == len(both) > 0
+    assert all(x["label_audit"] == "equivalent" and x["label_flagged"] == "regression" for x in res["also_in_audit_sample"])

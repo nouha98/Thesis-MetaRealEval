@@ -223,6 +223,14 @@ def score(d: Path) -> dict:
         c = Counter(labels[k] for k in xs)
         res[s] = {"n": len(xs), "stratum_size": chosen[xs[0]]["stratum_size"] if xs else 0,
                   **{lab: c[lab] for lab in LABELS}}
+    main_key = d.parent / "key.json"
+    if d.name == "flagged" and main_key.is_file():                  # items drawn in both sets: compare the labels
+        with open(d.parent / "labels.csv", newline="", encoding="utf-8") as fh:
+            main_labels = {r["item"]: r["label"].strip() for r in csv.DictReader(fh)}
+        by_key = {i["grade_key"]: i for i in json.loads(main_key.read_text(encoding="utf-8"))["items"]}
+        res["also_in_audit_sample"] = [{"flagged": k, "audit": by_key[i["grade_key"]]["item"], "label_flagged": labels[k],
+                                        "label_audit": main_labels.get(by_key[i["grade_key"]]["item"])}
+                                       for k, i in sorted(chosen.items()) if i["grade_key"] in by_key]
     (d / "audit_result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     return res
 

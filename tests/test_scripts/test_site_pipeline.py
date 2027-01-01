@@ -141,6 +141,22 @@ def test_run_refuses_to_start_without_gateway_credentials():
     assert rsm.require_credentials({"INNKUBE_API_KEY": "k", "INNKUBE_BASE_URL": "http://gw"}) is None
 
 
+def test_recheck_accepts_a_stored_ok_option_and_catches_tampering():
+    """G3b: an ok option is re-checked on the stored code, independently of the run's own check."""
+    from meta_real_eval.rq1.mutation_sites import parse
+    site, rtree = while_site(), parse(SRC)
+    ok = lm.validate(SRC, site, "s >= 100")
+    assert ok["status"] == "ok" and rsm.recheck_option(SRC, rtree, site, ok) is None
+    outside = {**ok, "code": ok["code"].replace("class", "class ", 1)}               # an edit outside the span
+    assert rsm.recheck_option(SRC, rtree, site, outside) == "bytes outside the site differ"
+    assert rsm.recheck_option(SRC, rtree, site, {**ok, "replacement": "s > 100"}) == \
+        "the span does not hold the stored one-line replacement"
+    broken = {"code": SRC.encode()[:site.start].decode() + "s >=" + SRC.encode()[site.end:].decode(), "replacement": "s >="}
+    assert rsm.recheck_option(SRC, rtree, site, broken) == "does not parse"
+    same = {"code": SRC, "replacement": site.original}
+    assert rsm.recheck_option(SRC, rtree, site, same) == "same program as the reference"
+
+
 def test_seeds_differ_by_arm_model_attempt_and_redraw():
     base = sc.request_seed(1, "T", "w", "S1", "m", 1)
     assert base == sc.request_seed(1, "T", "w", "S1", "m", 1)

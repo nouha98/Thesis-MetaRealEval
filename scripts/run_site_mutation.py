@@ -8,6 +8,8 @@
         --llm-config config/tier2_runs/full_innkube.yaml --model gemma4-31b-it --max-concurrent 4
     # funnel, cost and the coverage rule for S (yield only)
     python scripts/run_site_mutation.py summary --draft ... --out results_tier2_ext/sites/pilot
+    # G3b: every ok option re-checked on the stored code (a single one-line edit inside its site)
+    python scripts/run_site_mutation.py recheck --draft ... --out results_tier2_ext/sites/pilot
     # fault records of every ok option, for scripts/evaluate_fault_populations.py
     python scripts/run_site_mutation.py export --draft ... --out results_tier2_ext/sites/pilot
 
@@ -304,6 +306,54 @@ def summary(args) -> dict:
     return res
 
 
+def recheck_option(reference: str, rtree, site, r: dict) -> str | None:
+    """Why a stored ok option is not a single edit at its site, or None. Independent of the run's own check:
+    the stored code must equal the reference byte for byte outside the site's span, with the stored
+    replacement (one line) inside it; it must parse, pass the scope check and differ from the reference."""
+    ref, code = reference.encode("utf-8"), r["code"].encode("utf-8")
+    tail = ref[site.end:]
+    if code[:site.start] != ref[:site.start] or not code.endswith(tail) or len(code) - len(tail) < site.start:
+        return "bytes outside the site differ"
+    middle = code[site.start:len(code) - len(tail)]
+    if middle != r["replacement"].encode("utf-8") or b"\n" in middle or b"\r" in middle:
+        return "the span does not hold the stored one-line replacement"
+    try:
+        mtree = parse(r["code"])
+    except (SyntaxError, ValueError):
+        return "does not parse"
+    if not lm.scope_ok(rtree, mtree, site):
+        return "scope"
+    import ast
+    if ast.dump(mtree, include_attributes=False) == ast.dump(rtree, include_attributes=False):
+        return "same program as the reference"
+    return None
+
+
+def recheck(args, cfg) -> dict:
+    """G3b (10.19 §10): every ok option re-checked on the stored code; the pilot passes with 0 violations."""
+    draft = load_draft(args.draft)
+    srcs = sources_for(cfg, args, draft)
+    trees = {t: parse(s) for t, s in srcs.items()}
+    checked, bad = Counter(), []
+    for u in iter_units(args.out):
+        t = u["task"]
+        if t not in srcs:
+            continue
+        site = sc.sites_by_id(draft["tasks"][t])[u["site_id"]]
+        for a in u.get("attempts", []):
+            for i, r in enumerate(a["results"]):
+                if r["status"] != "ok":
+                    continue
+                checked[u["model"]] += 1
+                why = recheck_option(srcs[t], trees[t], site, r)
+                if why:
+                    bad.append({"model": u["model"], "task": t, "site_id": u["site_id"], "arm": u["arm"],
+                                "attempt": a["attempt"], "option": i + 1, "why": why})
+    res = {"ok_options_checked": dict(checked), "violations": len(bad), "first_violations": bad[:20]}
+    sc.write_json_atomic(args.out / "recheck.json", {**res, "all_violations": bad})
+    return res
+
+
 def export(args) -> dict:
     draft = load_draft(args.draft)
     by_task = defaultdict(list)
@@ -321,7 +371,7 @@ def export(args) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["render", "run", "summary", "export"])
+    ap.add_argument("cmd", choices=["render", "run", "summary", "recheck", "export"])
     ap.add_argument("--config", type=Path, default=Path("config/tier2_extensions.yaml"))
     ap.add_argument("--draft", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -367,9 +417,15 @@ def main(argv=None) -> int:
             return 5
     elif args.cmd == "summary":
         res = summary(args)
+    elif args.cmd == "recheck":
+        res = recheck(args, cfg)
     else:
         res = export(args)
     print(json.dumps(res, indent=1)[:4000])
+    if args.cmd == "recheck" and res["violations"]:
+        print(f"G3b FAILS: {res['violations']} ok option(s) are not a single edit at their site (recheck.json).",
+              file=sys.stderr)
+        return 1
     if args.cmd == "run" and res.get("not_started_budget"):
         print(f"STOP: token budget {args.token_budget} reached; {res['not_started_budget']} units not started. "
               "Report the spend and ask the author before any further run (10.19 §4).", file=sys.stderr)

@@ -2442,6 +2442,11 @@ The choices below fill what §7–§11 leave open. They are fixed before any RQ5
   - *Changes to the proposer's labels:* 9 of 26 main items, of which 4 move between defect and no defect (Q05, Q43, Q49 become a defect, Q34 no defect); 2 of 6 flagged items (F04 and F06 become regression).
   - *Final labels:* main set fault left 27, regression 9, oracle artefact 15, equivalent 9; flagged set equivalent 5, regression 4, oracle artefact 1, fault left 2.
   - *Scoring:* `rq5_audit.py score` on freia for both sets; for the flagged set it also lists the items drawn in both sets with their two labels.
+- **Audit result (run on freia after commit 2d5fd54; recorded 2027-01-02).** `rq5_audit.py score` on both sets, labels as decided above (AI; deviation).
+  - *Main sample (30 + 30):* non-exact restoration passes (of 234): equivalent 7, fault left 8, regression 5, oracle artefact 10, so 13 of 30 leave the fault or break stated behaviour (0.43, Clopper-Pearson 95% [0.26, 0.63]). Failures (of 206): equivalent 2, fault left 19, regression 4, oracle artefact 5, so 23 of 30 are real (0.77, [0.58, 0.90]) and 7 are not (0.23, [0.10, 0.42]).
+  - *Flagged set (12 of 12):* equivalent 5, fault left 2, regression 4, oracle artefact 1; 6 of 12 (0.50, [0.21, 0.79]) leave the fault or break behaviour. Three items were also in the sample (F02 = Q49 regression, F03 = Q13 and F10 = Q38 equivalent): the two labels agree.
+  - *Reading:* the pool is distinct submissions of both arms, so the audit says nothing on A against B. Exact restorations are not in the pool. Of A's 1,319 passing runs 907 are exact, so non-exact passes are 412 (31%); the share of passes that are not restorations is at most 31%, about 13% if the sample represents them. Failures: 23% of the sampled failures are not defects, so the restoration rates are somewhat too low.
+  - *Thesis:* table `tab:rq5-audit` and the audit paragraph in the RQ5 results; a sentence on the procedure in the RQ5 approach. The AI labelling is stated there as a deviation.
 
 ### 10.19 Feature 1 (RQ1-S): location-based LLM mutation, pre-pilot protocol (written 2026-12-24; adopted 2026-12-26, before any model call)
 

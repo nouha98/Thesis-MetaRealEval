@@ -148,6 +148,11 @@ with a single failing test, the runs used 46 of the 80 GPU-hours and 7.2 of the 
 model ran on two A100 GPUs instead of the H200 GPUs of the pilot, because the only H200 node did not keep
 jobs on their own GPUs; prompts, seeds and sampling settings stayed the same.
 % Numbers: decisions 10.18 log (2026-12-28): 36.78 + 9.00 + 0.49 GPU-h; gemma 5.33M + 1.85M tokens.
+A blind audit checks whether passing the restoration checks means that the fault is gone. We label 30 answers that
+pass without being identical to the reference and 30 that fail, and every answer that passes and that a static scan of the code
+flags, without showing the test result, the arm or the model. A Claude model proposes each label and a GPT model looks for
+errors, as in the review of the coupling results (\cref{sec:approach-extensions}); the items on which they do not agree,
+and those the proposer marks unsure, were decided by a Claude model at my request, so no label is a human one.
 Further checks look at the answers' quality and at how the test
 split affects the result: answers that pass V but fail P (overfitting), instances whose held-out tests
 add information beyond V, faults that the repairing model wrote itself, and tasks that the models may

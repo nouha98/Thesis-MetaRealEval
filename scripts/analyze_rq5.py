@@ -188,11 +188,12 @@ def _rate(rows, name, key, cond=None) -> dict:
     return {"task_weighted": st.mean(tm.values()) if tm else None, "k": sum(bool(r[name][key]) for r in sel), "n": len(sel)}
 
 
-def arm_profile(rows: list, name: str) -> dict:
+def arm_profile(rows: list, name: str, d_skip: frozenset = frozenset()) -> dict:
+    """d_skip: tasks where the reference diverges from itself on D (10.18 log, 2026-12-28); D is not counted there."""
     ok = [r for r in rows if not r[name]["missing"]]
     vpass = [r for r in ok if r[name]["v"]]
     coded = [r for r in ok if r[name]["locality"] is not None]
-    dd = [r for r in ok if r[name]["d"] is not None]
+    dd = [r for r in ok if r[name]["d"] is not None and r["task"] not in d_skip]
     return {
         "plausible_v": _rate(rows, name, "v"), "restoration": _rate(rows, name, "rest"),
         "full_on_g_instances": _rate(rows, name, "full", lambda r: r["inst"]["g_tier"] != "no-G"),
@@ -248,11 +249,14 @@ def descriptive(ab: list, cs: list, base: list) -> dict:
     main = [r for r in ab if r["inst"]["tier"] == "main"]
     single = [r for r in ab if r["inst"]["tier"] == "single"]
     mc = [r for r in cs if r["inst"]["tier"] == "main"]
-    out = {"arms": {"A": arm_profile(main, "A"), "B": arm_profile(main, "B"), "single_shot": arm_profile(main, "single")},
+    d_skip = frozenset(b["inst"]["task"] for b in base if (b["revert"]["d"] or {}).get("detect", 0) > 0)
+    out = {"arms": {"A": arm_profile(main, "A", d_skip), "B": arm_profile(main, "B", d_skip),
+                    "single_shot": arm_profile(main, "single", d_skip)},
+           "d_reference_diverges": sorted(d_skip),
            "curves": {"A": curves(main, "A", arm_calls("A")), "B": curves(main, "B", arm_calls("B"))},
            "process": {"A": process(main, "A"), "B": process(main, "B")}}
     if mc:
-        out["arms"]["C"] = arm_profile(mc, "C")
+        out["arms"]["C"] = arm_profile(mc, "C", d_skip)
         out["curves"]["C"] = curves(mc, "C", arm_calls("C"))
         out["process"]["C"] = process(mc, "C")
     dims = {"source": lambda r: r["inst"]["source"], "model": lambda r: r["model"],
@@ -276,7 +280,7 @@ def descriptive(ab: list, cs: list, base: list) -> dict:
         out["single_tier"] = {a: {"plausible_v": _rate(single, a, "v"),
                                   "full_on_g_strong": _rate(single, a, "full", lambda r: r["inst"]["g_tier"] == "G-strong"),
                                   "exact_restoration": _rate(single, a, "exact"),
-                                  "d_divergence": arm_profile(single, a)["d_divergence"]} for a in ("A", "B")}
+                                  "d_divergence": arm_profile(single, a, d_skip)["d_divergence"]} for a in ("A", "B")}
     cost = defaultdict(Counter)
     for r in ab + cs:
         for c in r["calls"]:
@@ -386,6 +390,10 @@ def report_lines(res: dict) -> list[str]:
     lines += ["", f"Baselines (main): no-op fails V {b['noop_fails_v']}/{b['instances']}, fails P "
                   f"{b['noop_fails_p']}/{b['instances']}; revert passes V, P, G with no D divergence "
                   f"{b['revert_passes_all']}/{b['instances']}."]
+    skip = res["descriptive"].get("d_reference_diverges")
+    if skip:
+        lines.append(f"D is not counted on {len(skip)} task(s) where the reference diverges from itself on D: "
+                     + ", ".join(skip) + ".")
     q = res["descriptive"].get("rq2_stored")
     if q:
         r = lambda v: f"{_fmt(v['task_weighted'])} ({v['k']}/{v['n']})"  # noqa: E731

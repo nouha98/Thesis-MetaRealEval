@@ -174,6 +174,23 @@ def test_single_tier_from_its_own_folder(tmp_path):
         an.analyse(out, manifest, single_out=out)                       # the single folder holds that tier only
 
 
+def test_d_not_counted_where_the_reference_diverges(tmp_path):
+    a1, s3 = inst("T1", "a"), inst("T3", "a", tier="single")
+    out, manifest = write(tmp_path / "m", [a1, s3], [(a1, "m1", 0, "R", "F", False, 2, 5)])
+    sout, _ = write(tmp_path / "s", [a1, s3], [(s3, "m1", 0, "R", "F", False, 2, 5)])
+    f = sout / "graded" / "T3.json"
+    t = json.loads(f.read_text(encoding="utf-8"))
+    for g in t["grades"].values():
+        g["d"] = {"detect": 4, "masked": 0}                             # unstable D pool: the reference diverges too
+    f.write_text(json.dumps(t), encoding="utf-8")
+    res = an.analyse(out, manifest, single_out=sout)
+    d = res["descriptive"]
+    assert d["d_reference_diverges"] == ["T3"]
+    assert d["single_tier"]["A"]["d_divergence"] == {"k": 0, "n": 0}
+    assert d["arms"]["A"]["d_divergence"] == {"k": 0, "n": 1}          # the main tier is unaffected
+    assert any("diverges from itself on D: T3." in line for line in an.report_lines(res))
+
+
 def test_rq2_stored_baseline():
     i1 = {**inst("T1", "a"), "v_tests": ["t1"], "p_tests": ["t2", "t3"]}
     i2 = {**inst("T2", "a"), "v_tests": ["t1"], "p_tests": ["t2"]}

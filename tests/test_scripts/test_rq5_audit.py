@@ -64,6 +64,36 @@ def test_packet_is_blind(tmp_path):
     for word in ("pass", "fail", "arm", "m1", "m2", "restoration", "G_hidden", "verdict"):
         assert word not in text.lower().replace("passes", ""), word
     assert "-    return 1" in text and "+    return 2" in text and "+    return 1 + 0" in text
+    assert text.count("## R01  (T)") == 1 and "```python\ndef f():\n    return 1\n```" in text   # reference once
+
+
+def test_combine(tmp_path):
+    out, man = write_graded(tmp_path, n_pass=3, n_fail=2)
+    chosen = au.draw(au.pool(out, man))
+    d = out / "audit"
+    (d / "rating").mkdir(parents=True)
+    with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([["item", "label", "note"], *[[i["item"], "", ""] for i in chosen]])
+    items = [i["item"] for i in chosen]
+    prop = [{"item": k, "label": "equivalent", "reason": "r"} for k in items]
+    prop[3]["unsure"] = True                                      # agreed, but the proposer was unsure
+    chal = [{"item": k, "agree": True} for k in items]
+    chal[0] = {"item": items[0], "agree": False, "label": "fault_left", "reason": "line still there"}
+    chal[1] = {"item": items[1], "agree": "flag", "reason": "check the loop"}
+    (d / "rating" / "proposal_01.json").write_text(json.dumps(prop), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        au.combine(out)                                           # no challenge file
+    (d / "rating" / "challenge_01.json").write_text(json.dumps(chal), encoding="utf-8")
+    res = au.combine(out)
+    assert (res["agreed"], res["disagreed"], res["flagged"], res["unsure"]) == (len(items) - 2, 1, 1, 1)
+    assert res["to_researcher"] == 3
+    with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
+        got = {r["item"]: r["label"] for r in csv.DictReader(fh)}
+    assert got[items[0]] == got[items[1]] == got[items[3]] == "" and got[items[2]] == "equivalent"
+    review = (d / "review.md").read_text(encoding="utf-8")
+    assert f"## {items[0]}" in review and f"## {items[1]}" in review and f"## {items[2]}" not in review
+    with pytest.raises(SystemExit):
+        au.combine(out)                                           # labels.csv already holds labels
 
 
 def test_score(tmp_path):

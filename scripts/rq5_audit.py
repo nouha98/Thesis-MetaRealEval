@@ -155,9 +155,10 @@ def sample(args, cfg) -> dict:
 
 
 def combine(d: Path) -> dict:
-    """rating/proposal_NN.json (proposer) and rating/challenge_NN.json (challenger), one per sheet: a label the
-    challenger agrees with goes into labels.csv, unless the proposer marked it unsure; every other item stays empty
-    for the researcher (review.md)."""
+    """rating/proposal_NN.json (proposer) and the challenger's answers to sheet NN: rating/challenge_NN.json and any
+    repeat run rating/run*/challenge_NN.json (10.18 log, 2027-01-01). A label goes into labels.csv only if every
+    answer agrees with it and the proposer did not mark it unsure; every other item stays empty for the researcher
+    (review.md)."""
     with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     if any(r["label"].strip() for r in rows):
@@ -165,37 +166,48 @@ def combine(d: Path) -> dict:
     prop, chal = {}, {}
     for f in sorted((d / "rating").glob("proposal_*.json")):
         prop.update({x["item"]: x for x in json.loads(f.read_text(encoding="utf-8"))})
-        g = f.with_name(f.name.replace("proposal_", "challenge_"))
-        if not g.is_file():
-            raise SystemExit(f"ERROR: {g} missing")
-        chal.update({x["item"]: x for x in json.loads(g.read_text(encoding="utf-8"))})
+        name = f.name.replace("proposal_", "challenge_")
+        answers = [g for g in [f.with_name(name), *sorted((d / "rating").glob(f"run*/{name}"))] if g.is_file()]
+        if not answers:
+            raise SystemExit(f"ERROR: no challenger answer for {f.name}")
+        for g in answers:
+            for x in json.loads(g.read_text(encoding="utf-8")):
+                chal.setdefault(x["item"], []).append({**x, "file": g.relative_to(d).as_posix()})
     items = [r["item"] for r in rows]
-    bad = ([k for k in items if k not in prop or prop[k].get("label") not in LABELS or k not in chal
-            or chal[k].get("agree") not in (True, False, "flag")
-            or (chal[k]["agree"] is False and chal[k].get("label") not in LABELS)]
-           + sorted(set(prop) - set(items)))
+    valid = lambda c: c.get("agree") in (True, False, "flag") and (c["agree"] is not False or c.get("label") in LABELS)  # noqa: E731
+    bad = ([k for k in items if k not in prop or prop[k].get("label") not in LABELS or not chal.get(k)
+            or not all(valid(c) for c in chal[k])] + sorted(set(prop) - set(items)))
     if bad:
         raise SystemExit(f"ERROR: {len(bad)} item(s) missing or invalid in the rating files, e.g. {bad[:5]}")
     review = ["# RQ5 audit: items for the researcher", "",
-              "Decide each item from its sheet and the two reasons; write the label into labels.csv.", ""]
+              "Decide each item from its sheet and the reasons; write the label into labels.csv.", ""]
     for r in rows:
-        p, c = prop[r["item"]], chal[r["item"]]
-        if c["agree"] is True and not p.get("unsure"):
+        p, cs = prop[r["item"]], chal[r["item"]]
+        if all(c["agree"] is True for c in cs) and not p.get("unsure"):
             r["label"], r["note"] = p["label"], "agreed"
         else:
-            r["label"], r["note"] = "", f"proposer {p['label']}; challenger {c.get('label') or c['agree']}"
+            r["label"], r["note"] = "", f"proposer {p['label']}; challenger " + ", ".join(
+                str(c.get("label") or c["agree"]) for c in cs)
             review += [f"## {r['item']}", "", f"- proposer{' (unsure)' if p.get('unsure') else ''}: **{p['label']}**: "
-                       f"{p.get('reason', '')}",
-                       f"- challenger: **{c.get('label') or 'flag'}**: {c.get('reason', '')}", ""]
+                       f"{p.get('reason', '')}"]
+            review += [f"- challenger ({c['file']}): **{'agrees' if c['agree'] is True else c.get('label') or 'flag'}**: "
+                       f"{c.get('reason', '')}" for c in cs]
+            review.append("")
     with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=["item", "label", "note"])
         w.writeheader()
         w.writerows(rows)
     (d / "review.md").write_text("\n".join(review) + "\n", encoding="utf-8")
-    return {"items": len(items), "agreed": sum(chal[k]["agree"] is True for k in items), "disagreed": sum(chal[k]["agree"] is False for k in items),
-            "flagged": sum(chal[k]["agree"] == "flag" for k in items),
-            "unsure": sum(bool(prop[k].get("unsure")) for k in items), "to_researcher": len(items) - sum(
-                bool(r["label"]) for r in rows), "proposer_labels": dict(Counter(prop[k]["label"] for k in items))}
+    verdict = lambda c: (c["agree"], c.get("label") or "") if c["agree"] is False else (c["agree"], "")  # noqa: E731
+    return {"items": len(items), "answers_per_item": dict(Counter(len(chal[k]) for k in items)),
+            "agreed_by_all": sum(all(c["agree"] is True for c in chal[k]) for k in items),
+            "disagreed_by_any": sum(any(c["agree"] is False for c in chal[k]) for k in items),
+            "flagged_only": sum(any(c["agree"] == "flag" for c in chal[k]) and not any(c["agree"] is False for c in chal[k])
+                                for k in items),
+            "answers_differ": sorted(k for k in items if len({verdict(c) for c in chal[k]}) > 1),
+            "unsure": sum(bool(prop[k].get("unsure")) for k in items),
+            "to_researcher": len(items) - sum(bool(r["label"]) for r in rows),
+            "proposer_labels": dict(Counter(prop[k]["label"] for k in items))}
 
 
 def score(d: Path) -> dict:

@@ -84,12 +84,17 @@ def test_combine(tmp_path):
     with pytest.raises(SystemExit):
         au.combine(out / "audit")                                           # no challenge file
     (d / "rating" / "challenge_01.json").write_text(json.dumps(chal), encoding="utf-8")
+    (d / "rating" / "run2").mkdir()
+    chal2 = [{"item": k, "agree": True} for k in items]
+    chal2[4] = {"item": items[4], "agree": False, "label": "regression", "reason": "second run disagrees"}
+    (d / "rating" / "run2" / "challenge_01.json").write_text(json.dumps(chal2), encoding="utf-8")
     res = au.combine(out / "audit")
-    assert (res["agreed"], res["disagreed"], res["flagged"], res["unsure"]) == (len(items) - 2, 1, 1, 1)
-    assert res["to_researcher"] == 3
+    assert (res["agreed_by_all"], res["disagreed_by_any"], res["flagged_only"], res["unsure"]) == (len(items) - 3, 2, 1, 1)
+    assert res["to_researcher"] == 4 and res["answers_per_item"] == {2: len(items)}
+    assert set(res["answers_differ"]) == {items[0], items[1], items[4]}
     with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
         got = {r["item"]: r["label"] for r in csv.DictReader(fh)}
-    assert got[items[0]] == got[items[1]] == got[items[3]] == "" and got[items[2]] == "equivalent"
+    assert got[items[0]] == got[items[1]] == got[items[3]] == got[items[4]] == "" and got[items[2]] == "equivalent"
     review = (d / "review.md").read_text(encoding="utf-8")
     assert f"## {items[0]}" in review and f"## {items[1]}" in review and f"## {items[2]}" not in review
     with pytest.raises(SystemExit):

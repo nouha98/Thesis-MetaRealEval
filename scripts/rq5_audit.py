@@ -5,6 +5,7 @@
     python scripts/rq5_audit.py combine --out results_tier2_ext/rq5/main   # agreed labels -> labels.csv, review.md
     # the researcher fills the remaining labels in labels.csv; then
     python scripts/rq5_audit.py score --out results_tier2_ext/rq5/main
+    # the same three steps with --set flagged: every distinct flagged restoration pass (10.18 log, 2026-12-28)
 
 The pool is the distinct submissions of arms A and B on the main tier (all models and runs), graded and not
 missing. Restoration passes that are not exact restorations form one stratum, failures the other. Each stratum is
@@ -52,7 +53,7 @@ def pool(out: Path, manifest: dict) -> list[dict]:
                 g = t["grades"][k]
                 it = items.setdefault(k, {"grade_key": k, "instance_id": u["instance_id"], "task": t["task"],
                                           "restoration": g["restoration"], "exact": g["exact"],
-                                          "missing": g["missing"], "units": []})
+                                          "missing": g["missing"], "gaming": g["gaming"], "units": []})
                 it["units"].append({"model": u["model"], "run": u["run"], "arm": a, "file": u["file"]})
     return [i for i in items.values() if not i["missing"]]
 
@@ -68,6 +69,14 @@ def draw(items: list[dict], n: int = N_PER_STRATUM) -> list[dict]:
     for j, i in enumerate(chosen, 1):
         i["item"] = f"Q{j:02d}"
     return chosen
+
+
+def draw_flagged(items: list[dict]) -> list[dict]:
+    """Every distinct restoration pass that is not an exact restoration and carries a gaming flag (§6 "reviewed
+    blind"; 10.18 log, 2026-12-28), in keyed order."""
+    xs = [i for i in items if i["restoration"] and not i["exact"] and i["gaming"]]
+    xs.sort(key=lambda i: key(SEED, TAG, "flagged-order", i["grade_key"]))
+    return [{**i, "stratum": "flagged", "stratum_size": len(xs), "item": f"F{j:02d}"} for j, i in enumerate(xs, 1)]
 
 
 def _diff(a: str, b: str, na: str, nb: str) -> str:
@@ -97,16 +106,21 @@ def packet(chosen: list[dict], code_of, reference_of, buggy_of) -> str:
     return "\n".join(head + body) + "\n"
 
 
+def set_dir(out: Path, which: str) -> Path:
+    return out / "audit" if which == "audit" else out / "audit" / "flagged"
+
+
 def sample(args, cfg) -> dict:
     from run_coupling import mutant_programs
     from meta_real_eval.benchmarks import get_benchmark
     from meta_real_eval.oracles.fault_groups import load_split
     import ext_common as ec
-    d = args.out / "audit"
+    d = set_dir(args.out, args.set)
     if (d / "key.json").exists():
         raise SystemExit(f"ERROR: {d / 'key.json'} exists; the sample is drawn once")
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    chosen = draw(pool(args.out, manifest))
+    items = pool(args.out, manifest)
+    chosen = draw(items) if args.set == "audit" else draw_flagged(items)
     tasks, _ = ec.load_tasks(cfg, ungated=False)
     bench = get_benchmark(cfg)
     groups, _ = load_split(ec.PROTOCOL_DIR / "fault_split_v1.json")
@@ -135,15 +149,15 @@ def sample(args, cfg) -> dict:
         w.writerows([[i["item"], "", ""] for i in chosen])
     return {"items": len(chosen), "by_stratum": dict(Counter(i["stratum"] for i in chosen)),
             "stratum_sizes": {i["stratum"]: i["stratum_size"] for i in chosen},
+            "flag_kinds": dict(Counter(f.split(":")[0] for i in chosen for f in i["gaming"])),
             "sha256": {f.relative_to(d).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
                        for f in sorted([d / "packet.md", *(d / "sheets").glob("*.md")])}}
 
 
-def combine(out: Path) -> dict:
+def combine(d: Path) -> dict:
     """rating/proposal_NN.json (proposer) and rating/challenge_NN.json (challenger), one per sheet: a label the
     challenger agrees with goes into labels.csv, unless the proposer marked it unsure; every other item stays empty
     for the researcher (review.md)."""
-    d = out / "audit"
     with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     if any(r["label"].strip() for r in rows):
@@ -184,8 +198,7 @@ def combine(out: Path) -> dict:
                 bool(r["label"]) for r in rows), "proposer_labels": dict(Counter(prop[k]["label"] for k in items))}
 
 
-def score(out: Path) -> dict:
-    d = out / "audit"
+def score(d: Path) -> dict:
     chosen = {i["item"]: i for i in json.loads((d / "key.json").read_text(encoding="utf-8"))["items"]}
     with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
         labels = {r["item"]: r["label"].strip() for r in csv.DictReader(fh)}
@@ -193,7 +206,7 @@ def score(out: Path) -> dict:
     if bad:
         raise SystemExit(f"ERROR: {len(bad)} item(s) without a valid label, e.g. {bad[:5]}")
     res = {}
-    for s in ("pass", "fail"):
+    for s in [s for s in ("pass", "fail", "flagged") if any(i["stratum"] == s for i in chosen.values())]:
         xs = [k for k, i in chosen.items() if i["stratum"] == s]
         c = Counter(labels[k] for k in xs)
         res[s] = {"n": len(xs), "stratum_size": chosen[xs[0]]["stratum_size"] if xs else 0,
@@ -207,6 +220,8 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=["sample", "combine", "score"])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--manifest", type=Path)
+    ap.add_argument("--set", choices=["audit", "flagged"], default="audit",
+                    help="audit: the keyed sample; flagged: every distinct flagged restoration pass")
     ap.add_argument("--config", type=Path, default=Path("config/tier2_extensions.yaml"))
     args = ap.parse_args(argv)
     if args.cmd == "sample":
@@ -215,9 +230,9 @@ def main(argv=None) -> int:
         import ext_common as ec
         res = sample(args, ec.load_ext_config(args.config))
     elif args.cmd == "combine":
-        res = combine(args.out)
+        res = combine(set_dir(args.out, args.set))
     else:
-        res = score(args.out)
+        res = score(set_dir(args.out, args.set))
     print(json.dumps(res, indent=1))
     return 0
 

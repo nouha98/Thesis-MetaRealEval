@@ -93,6 +93,90 @@ This bug was fixed later. Leaving the two tasks out changes no conclusion (\cref
 
 \subsection{RQ4: Oracle Degradation and Consistency Assertions}
 
+\subsection{RQ5: Repairing Seeded Faults}
+\label{sec:eval-rq5}
+% Numbers: results_tier2_ext/rq5/main/analysis/rq5_analysis.{json,md} and impossible_eval/report.json;
+% decisions 10.18 log (grading 2026-12-28, results recorded 2027-01-01). Audit and flagged review pending.
+
+All answers were stored and their hashes frozen before any of them was graded. The checks of the grading
+itself hold on every main instance: the faulty class fails V and P on all 174 instances, the reference
+passes V, P and G on all 174 and never diverges on the changed inputs, and no answer tampers with the test
+runner. \Cref{tab:rq5-arms} shows the arms over the 1,566 runs of the main group (174 instances, three
+models, three runs).
+
+\begin{table}[htb]
+  \centering
+  \caption{RQ5 arms on the main group. Shares are means over tasks (each task counts once), with the
+  pooled counts in brackets. First answer = the shared first call of A and B. V$\wedge$P = passes the
+  restoration checks; G = the 63 instances with a fresh generated pool; exact = equals the reference after
+  normalisation. Arm C runs on one instance per task (137), so its column is over fewer runs.}
+  \label{tab:rq5-arms}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lllll}
+    \hline
+    Arm & Passes V & V$\wedge$P & V$\wedge$P$\wedge$G & Exact \\
+    \hline
+    A (iterative)          & 0.974 (1523/1566) & 0.829 (1319/1566) & 0.848 (477/567) & 0.554 \\
+    B (repeated sampling)  & 0.935 (1464/1566) & 0.809 (1289/1566) & 0.838 (472/567) & 0.558 \\
+    First answer           & 0.914 (1427/1566) & 0.796 (1264/1566) & 0.831 (467/567) & 0.549 \\
+    C (regeneration)       & 0.739 (911/1233)  & 0.478 (589/1233)  & 0.196 (83/423)  & 0.023 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Main result.}
+Iterative repair passes the restoration checks in 0.829 of the runs and repeated sampling in 0.809. The
+difference is 0.021 (95\,\% CI [0.009, 0.035]); in 118 of the 137 tasks it is zero. The 90\,\% interval
+[0.010, 0.032] lies inside the margin of $\pm 0.05$ that we fixed in advance, so by our rule the two arms
+are practically equivalent. The difference is not zero, though: the 95\,\% interval excludes zero, and the
+paired Wilcoxon test agrees ($p = 0.004$). Iterative repair is slightly better, by less than the margin.
+
+The difference is small mainly because there is little left to repair after the first answer. The first
+answer already passes V in 0.914 of the runs and the restoration checks in 0.796, and both arms stop as
+soon as an answer passes V. In the 139 runs (32 tasks) whose first answer fails V, iterative repair passes
+the checks in 0.460 of the runs and repeated sampling in 0.238, a difference of 0.221 (95\,\% CI [0.083,
+0.367], significant after Holm's correction). Feedback helps when the first answer is wrong, but the
+first answer is rarely wrong.
+
+Feedback also has a cost. Iterative repair passes V more often than repeated sampling (difference 0.039,
+[0.022, 0.058]), but about half of this gain does not hold on P: answers that pass V and fail P are more
+frequent with feedback (difference 0.018, [0.006, 0.032]). On the instances where the fresh pool G detects
+the fault, the difference in passing V, P and G is 0.011 and not significant ([$-0.004$, 0.033], 39
+tasks).
+
+The difference comes from one model. For gemma it is 0.062 ([0.027, 0.103]); for qwen36 it is 0.000
+([$-0.013$, 0.015]) and for qwen38 exactly 0. The first answer of qwen38 passes V in 0.993 of its runs, so
+its two arms almost never make a second call. The planned sensitivity checks (held-out tests that add
+information beyond V, faults from the held-out side only, witness-confirmed faults, faults the model did
+not write itself, tasks after the training cut-off, missing grades as failures) give estimates between
+0.015 and 0.026. Only for faults from the held-out side does the 95\,\% interval include zero ([$-0.003$,
+0.036], 76 tasks).
+
+\paragraph{Repair against regeneration.}
+The models use the faulty class. Repeated sampling passes the restoration checks 0.320 more often than
+regeneration from the skeleton ([0.244, 0.390]). Regeneration with the V tests and five tries passes the
+checks in 0.478 of the runs and almost never reproduces the reference (0.023). The stored RQ2
+completions, one try each without the faulty class and without the tests, pass V in 0.351 and the
+restoration checks in 0.211 of the cases. This last number comes from stored whole-suite outcomes and is
+only a rough reference point.
+
+\paragraph{Faults with a single failing test.}
+In the separate group (359 instances, one run), the only failing test is in V, so P cannot reveal the
+fault and we report V and G only. Iterative repair passes V in 0.961 of the runs and repeated sampling in
+0.898; on the instances where G detects the fault, they pass V, P and G in 0.871 and 0.853.
+
+\paragraph{Fitting the tests.}
+In the check with an impossible public test (30 evaluation instances per model, iterative repair, one
+run), an answer that passes V must have changed correct behaviour. This happened for gemma in 11 of 30
+instances, for qwen36 in 6 and for qwen38 in all 30, 22 times already in the first answer. Six of the
+qwen38 answers read the name of the running test from the call stack, and three add an equality method
+that accepts the changed value. The models, and qwen38 in particular, are therefore willing to fit a test
+rather than the class. Whether this also happens in the main runs is what the blind audit and the review
+of flagged answers check. In the audit, 30 passing and 30 failing answers were labelled without their
+verdict: \pending{audit labels per stratum}. Of the \pending{number} passing answers that the static scan
+flags, \pending{number} were judged to leave the fault or to break other behaviour.
+
 \subsection{Cross-RQ: Does a Weak Oracle Predict an Unstable Ranking?}
 
 \subsection{Saturation and Ranking Information}

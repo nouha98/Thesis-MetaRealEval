@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import rq5_audit as au  # noqa: E402
 
 
-def grade(rest, exact=False, missing=False):
-    return {"restoration": rest, "exact": exact, "missing": missing}
+def grade(rest, exact=False, missing=False, gaming=()):
+    return {"restoration": rest, "exact": exact, "missing": missing, "gaming": list(gaming)}
 
 
 def write_graded(tmp_path, n_pass=40, n_fail=5):
@@ -25,7 +25,7 @@ def write_graded(tmp_path, n_pass=40, n_fail=5):
     for j in range(n_pass + n_fail):
         iid = f"T/g{j}"
         insts.append({"instance_id": iid, "task": "T", "group_id": f"g{j}", "tier": "main"})
-        grades[f"{iid}|p"] = grade(j < n_pass)
+        grades[f"{iid}|p"] = grade(j < n_pass, gaming=["exit"] if j in (1, 2, n_pass) else ())
         grades[f"{iid}|x"] = grade(True, exact=True)                       # exact restoration: never sampled
         units.append({"kind": "AB", "model": "m1", "run": 0, "instance_id": iid, "file": f"f{j}",
                       "submissions": {"A": f"{iid}|p", "B": f"{iid}|p"}})  # same code from both arms: one item
@@ -82,9 +82,9 @@ def test_combine(tmp_path):
     chal[1] = {"item": items[1], "agree": "flag", "reason": "check the loop"}
     (d / "rating" / "proposal_01.json").write_text(json.dumps(prop), encoding="utf-8")
     with pytest.raises(SystemExit):
-        au.combine(out)                                           # no challenge file
+        au.combine(out / "audit")                                           # no challenge file
     (d / "rating" / "challenge_01.json").write_text(json.dumps(chal), encoding="utf-8")
-    res = au.combine(out)
+    res = au.combine(out / "audit")
     assert (res["agreed"], res["disagreed"], res["flagged"], res["unsure"]) == (len(items) - 2, 1, 1, 1)
     assert res["to_researcher"] == 3
     with open(d / "labels.csv", newline="", encoding="utf-8") as fh:
@@ -93,7 +93,7 @@ def test_combine(tmp_path):
     review = (d / "review.md").read_text(encoding="utf-8")
     assert f"## {items[0]}" in review and f"## {items[1]}" in review and f"## {items[2]}" not in review
     with pytest.raises(SystemExit):
-        au.combine(out)                                           # labels.csv already holds labels
+        au.combine(out / "audit")                                           # labels.csv already holds labels
 
 
 def test_score(tmp_path):
@@ -106,8 +106,16 @@ def test_score(tmp_path):
     with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows([["item", "label", "note"], *rows[:-1], [rows[-1][0], "", ""]])
     with pytest.raises(SystemExit):
-        au.score(out)                                             # every item needs a valid label
+        au.score(out / "audit")                                             # every item needs a valid label
     with open(d / "labels.csv", "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows([["item", "label", "note"], *rows])
-    res = au.score(out)
+    res = au.score(out / "audit")
     assert res["pass"]["equivalent"] == res["pass"]["n"] and res["fail"]["fault_left"] == res["fail"]["n"] == 2
+
+
+def test_flagged_set(tmp_path):
+    out, man = write_graded(tmp_path, n_pass=5, n_fail=2)
+    got = au.draw_flagged(au.pool(out, man))
+    assert [i["grade_key"] for i in sorted(got, key=lambda i: i["grade_key"])] == ["T/g1|p", "T/g2|p"]  # flagged fail out
+    assert {i["item"] for i in got} == {"F01", "F02"} and {i["stratum"] for i in got} == {"flagged"}
+    assert au.set_dir(out, "flagged") == out / "audit" / "flagged"
